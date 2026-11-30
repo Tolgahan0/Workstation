@@ -40,6 +40,7 @@ usage() {
   t "  fan     → fan modu: auto (Otomatik) | half (Yarım) | max (Full Blast)" "  fan     → fan mode: auto | half | max (Full Blast)"
   t "  keepawake → Uyanık tut: on (süresiz) | off | 1h | 3h | 90m | status" "  keepawake → keep awake: on (indefinitely) | off | 1h | 3h | 90m | status"
   t "  clean   → disk temizleyici: --dry-run (varsayılan, sadece listeler) | --yes (temizle) | --auto (güvenli küme)" "  clean   → disk cleaner: --dry-run (default, only lists) | --yes (clean) | --auto (safe set)"
+  t "  apps    → unused [--days N]: uzun süredir açılmayan uygulamalar · leftovers <Uyg.>: kalıntılar · uninstall <Uyg.> --yes: Çöp'e taşı" "  apps    → unused [--days N]: long-unused apps · leftovers <App>: leftovers · uninstall <App> --yes: move to Trash"
   t "            --verbose: atlanan öğeleri ve nedenlerini de göster · scan-app: taramayı uygulamada başlat" "            --verbose: also show skipped items and why · scan-app: start a scan in the app"
 }
 
@@ -82,6 +83,11 @@ case "${1:-}" in
     if [[ "${1:-}" == "scan-app" ]]; then open_url "workstation://clean/scan"; exit 0; fi
     [[ -x "$APP/Contents/MacOS/Workstation" ]] || { t "Uygulama bulunamadı: $APP" "App not found: $APP" >&2; exit 1; }
     exec "$APP/Contents/MacOS/Workstation" --clean "$@"
+    ;;
+  apps)
+    shift
+    [[ -x "$APP/Contents/MacOS/Workstation" ]] || { t "Uygulama bulunamadı: $APP" "App not found: $APP" >&2; exit 1; }
+    exec "$APP/Contents/MacOS/Workstation" --apps "$@"
     ;;
   profile)
     [[ -n "${2:-}" ]] || { t "Profil adı gerekli: workstation profile <ad>" "Profile name required: workstation profile <name>" >&2; exit 1; }

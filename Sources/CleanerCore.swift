@@ -63,7 +63,7 @@ enum CleanCategory: String, Codable, CaseIterable, Identifiable {
     // Yapay zekâ araçları
     case editorServers, agentLogs
     // Sistem
-    case trash, appCaches
+    case trash, appCaches, oldTextFiles
 
     var id: String { rawValue }
 
@@ -77,7 +77,7 @@ enum CleanCategory: String, Codable, CaseIterable, Identifiable {
         case .dockerDangling, .dockerVolumes: return .docker
         case .pipCache, .uvCache, .cargoCache, .rustTargets, .goBuildCache: return .langs
         case .editorServers, .agentLogs: return .agents
-        case .trash, .appCaches: return .system
+        case .trash, .appCaches, .oldTextFiles: return .system
         }
     }
 
@@ -117,6 +117,7 @@ enum CleanCategory: String, Codable, CaseIterable, Identifiable {
         case .agentLogs: return L("Claude / Cursor / Codex eski günlükleri")
         case .trash: return L("Çöp Sepeti (eski öğeler)")
         case .appCaches: return L("Kapalı uygulamaların eski önbellekleri")
+        case .oldTextFiles: return L("Uzun süredir açılmayan .txt dosyaları")
         }
     }
 
@@ -157,6 +158,7 @@ enum CleanCategory: String, Codable, CaseIterable, Identifiable {
         case .agentLogs: return L("Sadece eski günlük ve geçici dosyalar. Ayarlar, oturum ve hafıza dosyalarına dokunulmaz.")
         case .trash: return L("30 günden uzun süredir Çöp'te duran öğeler kalıcı silinir.")
         case .appCaches: return L("Şu an açık olmayan uygulamaların uzun süredir dokunulmamış önbellekleri.")
+        case .oldTextFiles: return L("Ev klasöründe uzun süredir açılmayan .txt dosyaları. Hiçbiri seçili gelmez: göz at, istediklerini işaretle; Çöp Sepeti'ne taşınır. Proje klasörleri ve Library taranmaz.")
         }
     }
 
@@ -167,6 +169,9 @@ enum CleanCategory: String, Codable, CaseIterable, Identifiable {
         default: return false
         }
     }
+
+    /// Öğeler hiç seçili gelmez; kullanıcı tek tek işaretler (otomatik modda ve `clean --yes`'te asla silinmez).
+    var reviewOnly: Bool { self == .oldTextFiles }
 
     /// Elle taramada varsayılan olarak seçili mi?
     var defaultEnabled: Bool {
@@ -221,6 +226,7 @@ enum CleanCategory: String, Codable, CaseIterable, Identifiable {
         case .npmCache, .pipCache, .trash, .appCaches, .agentLogs, .simulatorCaches: return 30
         case .cargoCache, .gradleVersionCaches: return 60
         case .deviceSupport: return 90
+        case .oldTextFiles: return 180
         case .avdSnapshots: return 30
         default: return nil
         }
@@ -387,6 +393,11 @@ enum PathGuard {
 
     static let protectedNames: Set<String> = [".git", "CLAUDE.md", "AGENTS.md", ".env", "credentials.json", ".credentials.json"]
 
+    /// Ev klasörünün kökündeki gizli olmayan bir .txt dosyası mı (ör. ~/notlar.txt)?
+    static func isLooseTextFile(_ rel: String) -> Bool {
+        !rel.contains("/") && !rel.hasPrefix(".") && rel.lowercased().hasSuffix(".txt")
+    }
+
     /// nil = silinebilir; aksi halde neden.
     static func check(_ rawPath: String, home: String, neverTouch: [String]) -> SkipReason? {
         let path = normalize(rawPath)
@@ -396,7 +407,7 @@ enum PathGuard {
         let rel = String(path.dropFirst(h.count + 1))
         let comps = rel.split(separator: "/").map(String.init)
         // Ev klasörünün birinci düzeyi (Library, Desktop, Documents, .npm …) asla bütün olarak silinmez.
-        if comps.count < 2 && !rel.hasPrefix(".Trash/") { return .protectedPath }
+        if comps.count < 2 && !rel.hasPrefix(".Trash/") && !isLooseTextFile(rel) { return .protectedPath }
         if comps.contains(where: { protectedNames.contains($0) }) { return .protectedPath }
         for p in protectedRelative where isPath(path, under: h + "/" + p) { return .protectedPath }
         // Library kökü ve birinci düzey (Library/Caches, Library/Developer …) bütün olarak silinmez.
@@ -518,6 +529,58 @@ struct ProcessList {
 // MARK: - Saf yardımcılar
 
 enum CleanerRules {
+    /// `docker system df` satır türü (önce/sonra ölçümü için).
+    static func dockerDFType(_ args: [String]) -> String? {
+        switch args.first {
+        case "builder": return "Build Cache"
+        case "image": return "Images"
+        case "volume": return "Local Volumes"
+        default: return nil
+        }
+    }
+
+    // MARK: .txt incelemesi
+
+    /// Bu adlardan biri olan klasör bir projedir: içindeki .txt'ler (requirements.txt, CMakeLists.txt…) taranmaz.
+    static let textProjectMarkers: Set<String> = [".git", "package.json", "Podfile", "build.gradle", "build.gradle.kts",
+        "settings.gradle", "Cargo.toml", "go.mod", "pyproject.toml", "setup.py", "CMakeLists.txt", "Makefile",
+        "Gemfile", "pom.xml", "Package.swift", "composer.json", ".svn", ".hg"]
+    /// Hiç girilmeyen klasörler.
+    static let textSkipDirs: Set<String> = ["Library", "Applications", "node_modules", "Pods", "build", "DerivedData",
+        "venv", "site-packages", "vendor", "dist", "target", "Pictures", "Music", "Movies", "__pycache__"]
+
+    /// Uygulama/proje dosyası olan .txt adları (asla listelenmez).
+    static func isProtectedTextName(_ name: String) -> Bool {
+        let n = name.lowercased()
+        guard n.hasSuffix(".txt") else { return true }
+        for p in ["requirements", "constraints", "cmakelists", "license", "licence", "copying", "notice", "readme",
+                  "authors", "changelog", "robots", "third_party", "thirdparty", "credits", "version", "llms"] where n.hasPrefix(p) {
+            return true
+        }
+        return false
+    }
+
+    /// Klasöre girilmeli mi?
+    static func shouldDescendForText(_ name: String) -> Bool {
+        !name.hasPrefix(".") && !textSkipDirs.contains(name) && !name.hasSuffix(".app") && !name.hasSuffix(".noindex")
+            && !name.hasSuffix(".xcodeproj") && !name.hasSuffix(".xcworkspace") && !name.hasSuffix(".photoslibrary")
+    }
+
+    /// Klasör listesi bir projeye mi ait?
+    static func isProjectListing(_ names: [String]) -> Bool {
+        names.contains { textProjectMarkers.contains($0) || $0.hasSuffix(".xcodeproj") }
+    }
+
+    /// .txt'nin son kullanımı: Spotlight'ın son açılma tarihi ile değişiklik tarihinin yenisi.
+    static func textLastActivity(lastUsed: Date?, modified: Date?) -> Date? {
+        switch (lastUsed, modified) {
+        case let (a?, b?): return max(a, b)
+        case let (a?, nil): return a
+        case let (nil, b?): return b
+        default: return nil
+        }
+    }
+
     /// "17.4 (21E219)", "iPhone15,2 17.4.1 (21E236)", "watchOS 10.2" → [17, 4, 1]
     static func version(in text: String) -> [Int]? {
         let tokens = text.split(whereSeparator: { $0 == " " || $0 == "-" || $0 == "_" })

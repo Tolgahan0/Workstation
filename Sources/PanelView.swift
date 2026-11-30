@@ -8,7 +8,7 @@ import AppKit
 
 // MARK: - Görünüm modelleri
 
-enum PanelPage { case main, settings, cleaner }
+enum PanelPage { case main, settings, cleaner, apps }
 
 /// Üst sekmeler: üç mod + Araçlar.
 enum PanelTab: Hashable {
@@ -138,6 +138,7 @@ final class PanelModel: ObservableObject {
     @Published var keyboardInputAccess = false
     /// Geliştirici Temizleyici (kendi yayınları olan ayrı model: tarama ilerlemesi tüm paneli yeniden çizmez).
     let cleaner = CleanerModel()
+    let apps = AppsModel()
     /// Tools › Kaynaklar (ayrı model: 2 sn'lik örnekler yalnızca kendi kartlarını çizer).
     let resources = ResourceModel()
     /// İstemci rolü (MacBook): Mac mini'ye tek tıkla bağlan.
@@ -260,6 +261,7 @@ struct PanelView: View {
         switch model.page {
         case .settings: content = AnyView(SettingsPage(model: model))
         case .cleaner: content = AnyView(CleanerPage(model: model))
+        case .apps: content = AnyView(AppsPage(model: model))
         case .main: content = AnyView(MainPage(model: model))
         }
         return VStack(alignment: .leading, spacing: 14) {
@@ -1096,6 +1098,8 @@ private struct ToolsTab: View {
                 SectionTitle(text: L("DİSK TEMİZLEYİCİ"))
                 DiskCleanerCard(cleaner: model.cleaner)
                 AutoCleanQuickCard(cleaner: model.cleaner, openSettings: { model.page = .settings })
+                SectionTitle(text: L("UYGULAMALAR"))
+                AppsToolCard(apps: model.apps, open: { model.page = .apps })
                 SectionTitle(text: L("KAYNAKLAR"))
                 ResourcesCard(res: model.resources)
                 IdleCloserCard(res: model.resources)

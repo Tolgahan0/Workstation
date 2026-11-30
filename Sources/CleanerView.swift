@@ -175,8 +175,15 @@ private struct DiskCardButtons: View {
             } else {
                 SmallButton(title: L("Tara"), icon: "magnifyingglass", prominent: cleaner.report == nil) { cleaner.onScan() }
             }
-            if cleaner.report != nil {
-                SmallButton(title: L("Ayrıntılar ve temizle"), icon: "list.bullet", prominent: true) { cleaner.onOpenPage() }
+            if let r = cleaner.report, !cleaner.busy {
+                if r.selectedBytes > 0 || !r.selectedItems.isEmpty {
+                    // Tek adım: onay kutusu doğrudan açılır (eskiden önce sayfaya gidip ayrıca "Temizle"ye basmak gerekiyordu).
+                    SmallButton(title: L("Temizle (%@)", CleanerFormat.bytes(r.selectedBytes)), icon: "sparkles", prominent: true) {
+                        cleaner.confirming = true
+                        cleaner.onOpenPage()
+                    }
+                }
+                SmallButton(title: L("Ayrıntılar"), icon: "list.bullet", prominent: false) { cleaner.onOpenPage() }
             }
             Spacer()
         }
@@ -230,6 +237,7 @@ private struct CleanerCategoryList: View {
             if results.isEmpty && !cleaner.busy {
                 Text(L("Önce “Tara”ya bas. Tarama hiçbir şeyi silmez, sadece neyin temizlenebileceğini gösterir."))
                     .font(.system(size: 11)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+                if let run = cleaner.lastRun { LastRunCard(run: run) }
             }
             ScanCategoryPicker(cleaner: cleaner)
             ForEach(CleanGroup.allCases, id: \.self) { (g: CleanGroup) in
@@ -452,3 +460,39 @@ private struct CleanerConfirmBox: View {
     }
 }
 
+
+/// Son temizliğin kategori kategori sonucu (ne silindi, ne Çöp'e gitti, ne atlandı/hata verdi).
+struct LastRunCard: View {
+    let run: CleanRunRecord
+
+    var body: some View {
+        let groups: [CleanCategory] = CleanCategory.allCases.filter { c in run.entries.contains { $0.category == c } }
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(CleanerFormat.lastRunText(run)).font(.system(size: 11, weight: .semibold))
+            ForEach(groups) { (c: CleanCategory) in
+                let es = run.entries.filter { $0.category == c }
+                let total: Int64 = es.reduce(0) { $0 + $1.bytes }
+                let bad: Int = es.filter { $0.result.hasPrefix(L("hata")) }.count
+                let skipped: Int = es.filter { $0.result.hasPrefix(L("atlandı")) }.count
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text(c.title).font(.system(size: 10, weight: .medium)).lineLimit(1)
+                        Spacer()
+                        Text(CleanerFormat.bytes(total)).font(.system(size: 10).monospacedDigit()).foregroundColor(.secondary)
+                    }
+                    if bad > 0 || skipped > 0 {
+                        ForEach(es.filter { !$0.result.hasPrefix(L("silindi")) && !$0.result.hasPrefix(L("çöp")) && !$0.result.hasPrefix(L("komut")) }.prefix(4), id: \.title) { e in
+                            Text("· " + e.title + ": " + e.result).font(.system(size: 9))
+                                .foregroundColor(e.result.hasPrefix(L("hata")) ? .orange : .secondary).lineLimit(2)
+                        }
+                    }
+                }
+            }
+            if run.trashed > 0 {
+                Text(L("Çöp'e taşınanların yeri, Çöp Sepeti boşaltılınca açılır."))
+                    .font(.system(size: 9)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .cardStyle()
+    }
+}

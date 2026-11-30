@@ -154,9 +154,18 @@ final class CleanerExecutor {
         return freed
     }
 
+    private func dockerReclaimable(_ type: String, exe: String) -> Int64? {
+        let r = Shell.run(exe, ["system", "df", "--format", "{{.Type}}\t{{.Reclaimable}}"], timeout: 60, environment: tools.environment)
+        guard r.succeeded else { return nil }
+        return CleanerRules.dockerReclaimable(r.stdout)[type] ?? 0
+    }
+
     private func runCommand(_ item: CleanItem, exe: String, args: [String]) -> Outcome {
         guard FileManager.default.isExecutableFile(atPath: exe) else { return .failed(L("araç bulunamadı: %@", exe)) }
         let before = item.path.map { DiskUsage.measure($0, cancel: cancel).bytes }
+        // Docker: gerçekten açılan alanı `docker system df` ile önce/sonra ölç (varsayılan değil).
+        let dockerType = exe.hasSuffix("/docker") ? CleanerRules.dockerDFType(args) : nil
+        let dockerBefore = dockerType.flatMap { dockerReclaimable($0, exe: exe) }
         let res = Shell.run(exe, args, timeout: 900, environment: tools.environment)
         guard res.succeeded else {
             let msg = (res.stderr.isEmpty ? res.stdout : res.stderr).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -166,6 +175,7 @@ final class CleanerExecutor {
             let after = FileManager.default.fileExists(atPath: p) ? DiskUsage.measure(p, cancel: cancel).bytes : 0
             return .command(max(0, b - after))
         }
+        if let t = dockerType, let b = dockerBefore, let a = dockerReclaimable(t, exe: exe) { return .command(max(0, b - a)) }
         if exe.hasSuffix("/brew"), let b = CleanerRules.brewFreeBytes(res.stdout) { return .command(b) }
         return .command(item.bytes)
     }

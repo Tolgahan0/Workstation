@@ -110,6 +110,8 @@ enum Log {
     static let maxViewerLines = 500
 
     static let fileURL: URL = {
+        // Testler kullanıcının günlüğünü kirletmesin.
+        if let p = ProcessInfo.processInfo.environment["WORKSTATION_LOG_FILE"], !p.isEmpty { return URL(fileURLWithPath: p) }
         let logs = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Logs", isDirectory: true)
         try? FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)

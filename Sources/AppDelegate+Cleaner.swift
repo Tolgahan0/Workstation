@@ -93,7 +93,14 @@ extension AppDelegate {
 
     func cleanSelected() {
         let c = panelModel.cleaner
-        guard !c.busy, let report = c.report, !report.selectedItems.isEmpty else { return }
+        guard !c.busy, let report = c.report, !report.selectedItems.isEmpty else {
+            // Sessizce hiçbir şey yapmamak "temizledim ama bir şey silinmedi" hissi veriyordu.
+            let why = c.busy ? "meşgul" : (c.report == nil ? "tarama sonucu yok" : "seçili öğe yok")
+            Log.warn("Temizleyici: temizlik başlatılamadı (\(why))")
+            c.note = c.report == nil ? L("Önce tara, sonra temizle.") : L("Temizlenecek seçili öğe yok.")
+            return
+        }
+        Log.info("Temizleyici: elle temizlik onaylandı (\(report.selectedItems.count) öğe, \(CleanerRules.formatBytes(report.selectedBytes)))")
         let items = report.selectedItems
         let settings = c.settings
         let token = CancelToken()

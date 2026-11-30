@@ -70,8 +70,14 @@ enum CleanerCLI {
         let exec = CleanerExecutor(settings: settings, home: home)
         let rec = exec.run(report.selectedItems, trigger: .cli)
         print(L("\nSilindi: %@ · Çöp'e taşındı: %@ · hata: %@", CleanerRules.formatBytes(rec.reclaimed), CleanerRules.formatBytes(rec.trashed), rec.errors))
-        for e in rec.entries where e.result.hasPrefix(L("atlandı")) || e.result.hasPrefix(L("hata")) {
-            print("  \(e.title): \(e.result)")
+        // Kategori kategori sonuç: ne açıldı, ne atlandı, ne hata verdi.
+        for c in CleanCategory.allCases {
+            let es = rec.entries.filter { $0.category == c }
+            guard !es.isEmpty else { continue }
+            print("  ▸ \(c.title): \(CleanerRules.formatBytes(es.reduce(0) { $0 + $1.bytes }))")
+            for e in es where e.result.hasPrefix(L("atlandı")) || e.result.hasPrefix(L("hata")) {
+                print("      \(e.title): \(e.result)")
+            }
         }
         return rec.errors > 0 ? 1 : 0
     }

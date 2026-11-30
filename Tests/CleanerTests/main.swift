@@ -510,6 +510,164 @@ do {
     check(!r4.sample(idle: 0.1, at: t0.addingTimeInterval(51), viewerActive: false), "bekleme süresinde sayılmaz")
 }
 
+
+// MARK: Uzun süredir açılmayan .txt
+do {
+    let h = tmp + "/home-txt"
+    func w(_ rel: String, _ date: Date? = nil) {
+        let p = h + "/" + rel
+        try! fm.createDirectory(atPath: (p as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        _ = fm.createFile(atPath: p, contents: "not".data(using: .utf8))
+        if let d = date { try? fm.setAttributes([.modificationDate: d], ofItemAtPath: p) }
+    }
+    let ancient = Date().addingTimeInterval(-400 * 86400)
+    w("notlar.txt", ancient)                       // ev kökünde: listelenir
+    w("Documents/eski/liste.txt", ancient)         // listelenir
+    w("Documents/yeni.txt")                        // yeni: listelenmez
+    w("Documents/eski/README.txt", ancient)        // korunan ad
+    w("Documents/rapor.md", ancient)               // .txt değil
+    w("Projects/app/package.json"); w("Projects/app/notes.txt", ancient)   // proje içinde: taranmaz
+    w("Projects/py/requirements.txt", ancient)
+    w("Library/Application Support/x/a.txt", ancient)   // Library taranmaz
+    w(".hidden/b.txt", ancient)                     // gizli klasör
+    w("Projects/r/node_modules/c.txt", ancient)
+    let snap = SystemSnapshot(openFiles: OpenFileIndex(open: [], cwds: []), processes: ProcessList(procs: []))
+    let sc = CleanerScanner(settings: CleanerSettings(), home: h, snapshot: snap)
+    sc.runTools = false
+    let r = sc.scan([.oldTextFiles])
+    let items = r.results.first?.items ?? []
+    let names = Set(items.compactMap { $0.path.map { String($0.dropFirst(h.count + 1)) } })
+    check(names == ["notlar.txt", "Documents/eski/liste.txt"], "txt: yalnızca eski, proje dışı .txt'ler: \(names)")
+    check(items.allSatisfy { !$0.selected }, "txt: hiçbiri seçili gelmez")
+    check(r.selectedItems.isEmpty && r.selectedBytes == 0, "txt: --yes/otomatik temizlikte silinmez")
+    check(!CleanCategory.oldTextFiles.autoEligible, "txt: otomatik modda yok")
+    check(CleanCategory.oldTextFiles.deleteStyle == .trash, "txt: Çöp'e gider")
+    check(CleanCategory.oldTextFiles.defaultAgeDays == 180, "txt: varsayılan 180 gün")
+    check(PathGuard.check(h + "/notlar.txt", home: h, neverTouch: []) == nil, "txt: ev kökündeki .txt silinebilir")
+    check(PathGuard.check(h + "/.zshrc", home: h, neverTouch: []) != nil, "ev kökündeki diğer dosyalar korunur")
+    check(PathGuard.check(h + "/Documents", home: h, neverTouch: []) != nil, "ev kökü klasörleri korunur")
+    check(CleanerRules.isProtectedTextName("requirements-dev.txt") && CleanerRules.isProtectedTextName("CMakeLists.txt")
+          && !CleanerRules.isProtectedTextName("alisveris.txt"), "txt: korunan adlar")
+    let a = Date(timeIntervalSince1970: 100), b = Date(timeIntervalSince1970: 200)
+    check(CleanerRules.textLastActivity(lastUsed: a, modified: b) == b && CleanerRules.textLastActivity(lastUsed: b, modified: a) == b
+          && CleanerRules.textLastActivity(lastUsed: nil, modified: a) == a, "txt: son etkinlik = yenisi")
+    // Seçince Çöp'e taşınır.
+    var item = items.first { $0.path?.hasSuffix("liste.txt") == true }!
+    item.selected = true
+    let ex = CleanerExecutor(settings: CleanerSettings(), home: h)
+    ex.snapshotProvider = { snap }
+    ex.trashHandler = { url in try fm.removeItem(at: url) }
+    let rec = ex.run([item], trigger: .manual)
+    check(!fm.fileExists(atPath: h + "/Documents/eski/liste.txt") && rec.trashed > 0 && rec.errors == 0, "txt: seçilen Çöp'e taşındı (\(rec.entries.map { $0.result }))")
+}
+
+// MARK: Docker ölçümü
+do {
+    check(CleanerRules.dockerDFType(["builder", "prune", "-a", "-f"]) == "Build Cache", "docker: builder → Build Cache")
+    check(CleanerRules.dockerDFType(["image", "prune", "-f"]) == "Images", "docker: image → Images")
+    check(CleanerRules.dockerDFType(["ps"]) == nil, "docker: diğerleri ölçülmez")
+}
+
+// MARK: Uygulamalar ve kaldırıcı
+do {
+    let now = Date()
+    var a = AppRecord(path: "/Applications/X.app", name: "X", bundleID: "com.x.X")
+    a.lastUsed = now.addingTimeInterval(-200 * 86400)
+    check(UnusedAppRules.isUnused(a, days: 120, now: now), "uygulama: 200 gün > 120")
+    check(!UnusedAppRules.isUnused(a, days: 240, now: now), "uygulama: 200 gün < 240")
+    var never = AppRecord(path: "/Applications/Y.app", name: "Y", bundleID: "com.y.Y")
+    never.added = now.addingTimeInterval(-5 * 86400)
+    check(!UnusedAppRules.isUnused(never, days: 120, now: now) && never.neverOpened, "uygulama: yeni eklenip hiç açılmamış listelenmez")
+    never.added = now.addingTimeInterval(-300 * 86400)
+    check(UnusedAppRules.isUnused(never, days: 120, now: now), "uygulama: uzun süre önce eklenip hiç açılmamış listelenir")
+    check(UnusedAppRules.isApple(bundleID: "com.apple.Safari", path: "/Applications/Safari.app"), "Apple uygulaması")
+    check(UnusedAppRules.isProtected(bundleID: "com.tolgahanayaz.workstationmode", path: "/Applications/Workstation.app"), "Workstation korunur")
+    check(UnusedAppRules.clampDays(5) == 30 && UnusedAppRules.clampDays(5000) == 730, "eşik sınırları")
+
+    // Eşleştirme kuralları
+    let bid = "com.acme.Widget", names = ["Widget Pro", "Widget"]
+    func m(_ e: String, _ l: LeftoverLocation, others: Set<String> = []) -> Bool {
+        LeftoverMatcher.matches(e, at: l, bundleID: bid, names: names, others: others)
+    }
+    check(m("com.acme.Widget", .applicationSupport) && m("Widget", .applicationSupport) && m("Widget Pro", .caches), "tam kimlik / tam ad")
+    check(m("com.acme.Widget.plist", .preferences) && m("com.acme.Widget.helper.plist", .preferences), "tercih plist'i")
+    check(!m("com.acme.Widget", .preferences), "tercihlerde yalnızca .plist")
+    check(!m("com.acme.WidgetMaker.plist", .preferences) && !m("com.acme.Widgets", .applicationSupport), "önek ama farklı kimlik eşleşmez")
+    check(!m("com.acme.widget.for.testing.plist", .preferences), "harf farkıyla başka kimlik (for.testing) eşleşmez")
+    check(m("com.ACME.widget", .containers), "tam kimlik harf duyarsız")
+    check(!m("com.acme.Widget.Pro.plist", .preferences, others: ["com.acme.Widget.Pro"]), "daha özel başka kurulu uygulamanın dosyası eşleşmez")
+    check(!m("Acme", .applicationSupport) && !m("Google", .applicationSupport), "üretici klasörü eşleşmez")
+    check(m("ABCDE12345.com.acme.Widget", .groupContainers) && m("group.com.acme.Widget", .groupContainers), "grup kapsayıcıları")
+    check(!m("x.y.com.acme.Widget", .groupContainers), "grup kapsayıcısında yalnızca TEAMID öneki")
+    check(m("com.acme.Widget.savedState", .savedState) && !m("com.acme.Widget", .savedState), "kayıtlı durum")
+    check(m("com.acme.Widget.ABCD-1234.plist", .preferencesByHost), "ByHost")
+    check(!m("Widget", .preferences) && !m("Widget", .containers), "ad eşleşmesi yalnızca Application Support/Caches/Logs")
+    check(!LeftoverMatcher.matches("App", at: .applicationSupport, bundleID: "com.z.App", names: ["App"]), "çok kısa/genel ad eşleşmez")
+    check(!LeftoverMatcher.matches("Code", at: .applicationSupport, bundleID: "com.z.code", names: ["Code"]), "genel ad (Code) eşleşmez")
+    check(!LeftoverMatcher.matches("com.z.App", at: .applicationSupport, bundleID: "", names: []), "kimliksiz uygulama hiçbir şeyle eşleşmez")
+    check(LeftoverMatcher.vendorSubpaths(names: ["Google Chrome"]).first.map { $0.vendor == "Google" && $0.product == "Chrome" } == true,
+          "üretici/ürün alt klasörü")
+    check(LeftoverMatcher.vendorSubpaths(names: ["Acme Updater"]).isEmpty, "genel ürün alt klasörü seçilmez")
+
+    // Sahte uygulama + kalıntılar → plan → Çöp
+    let h = tmp + "/home-apps", sys = tmp + "/syslib", apps = tmp + "/Apps"
+    func mk(_ p: String, _ body: String = "x") {
+        try! fm.createDirectory(atPath: (p as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        _ = fm.createFile(atPath: p, contents: body.data(using: .utf8))
+    }
+    let appPath = apps + "/Widget Pro.app"
+    let plist = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>\(bid)</string><key>CFBundleName</key><string>Widget</string><key>CFBundleShortVersionString</key><string>2.1</string></dict></plist>"
+    mk(appPath + "/Contents/Info.plist", plist)
+    mk(appPath + "/Contents/MacOS/Widget", String(repeating: "a", count: 5000))
+    let keep = [h + "/Library/Application Support/Acme/other.db", h + "/Library/Preferences/com.acme.WidgetMaker.plist",
+                h + "/Library/Caches/com.other.App/c", h + "/Library/Application Support/Widgets/x"]
+    let gone = [h + "/Library/Application Support/Widget Pro/data.db", h + "/Library/Application Support/com.acme.Widget/s",
+                h + "/Library/Caches/com.acme.Widget/c", h + "/Library/Preferences/com.acme.Widget.plist",
+                h + "/Library/Containers/com.acme.Widget/Data/x", h + "/Library/Group Containers/TEAM123.com.acme.Widget/g",
+                h + "/Library/Saved Application State/com.acme.Widget.savedState/s", h + "/Library/Logs/Widget/l.log",
+                h + "/Library/HTTPStorages/com.acme.Widget/h", h + "/Library/WebKit/com.acme.Widget/w",
+                h + "/Library/LaunchAgents/com.acme.Widget.agent.plist"]
+    for p in keep + gone { mk(p) }
+    mk(sys + "/LaunchDaemons/com.acme.Widget.daemon.plist")
+    guard let rec = AppInventory.record(appPath) else { check(false, "sahte uygulama okunamadı"); exit(1) }
+    check(rec.bundleID == bid && rec.version == "2.1" && rec.altNames.contains("Widget Pro") && rec.altNames.contains("Widget"), "Info.plist okundu")
+    check(AppInventory.appPaths(roots: [apps]) == [appPath], "uygulama klasörü taranır")
+    let plan = AppUninstaller.plan(for: rec, home: h, systemLibrary: sys)
+    let planned = Set(plan.map { $0.path })
+    let expected = Set([appPath, sys + "/LaunchDaemons/com.acme.Widget.daemon.plist"] + gone.map { p -> String in
+        // Klasör içindeki dosya değil, eşleşen üst öğe planlanır.
+        let lib = h + "/Library/"
+        let rel = String(p.dropFirst(lib.count))
+        let comps = rel.split(separator: "/").map(String.init)
+        let depth = comps.first == "Application Support" || comps.first == "Saved Application State" || comps.first == "Group Containers" ? 2 : 2
+        return lib + comps.prefix(depth).joined(separator: "/")
+    })
+    check(planned == expected, "plan: tam kalıntı kümesi\n  fazla: \(planned.subtracting(expected))\n  eksik: \(expected.subtracting(planned))")
+    check(plan.first?.kind == "app" && plan.allSatisfy { $0.selected }, "plan: uygulama ilk sırada, hepsi seçili")
+    check(plan.first { $0.path.hasPrefix(sys) }?.system == true, "plan: sistem Library öğesi işaretli")
+    check(!AppUninstaller.isAllowedTarget(h + "/Documents/x", app: rec, home: h, systemLibrary: sys)
+          && !AppUninstaller.isAllowedTarget(h + "/Library/Caches", app: rec, home: h, systemLibrary: sys), "izin verilmeyen hedefler")
+    // Kullanıcı bir öğenin işaretini kaldırır; sistem öğesi "yönetici" ile taşınır (sahte geri çağırma).
+    var items = plan
+    let keepIdx = items.firstIndex { $0.path.hasSuffix("/Logs/Widget") }!
+    items[keepIdx].selected = false
+    var adminAsked: [String] = []
+    try? fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: sys + "/LaunchDaemons")
+    let res = AppUninstaller.trash(items, app: rec, home: h, systemLibrary: sys, adminFallback: { paths in
+        adminAsked = paths
+        try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: sys + "/LaunchDaemons")
+        for p in paths { try? fm.removeItem(atPath: p) }
+        return [:]
+    }, mover: { url in try fm.removeItem(at: url) })
+    check(res.failed.isEmpty, "kaldırma: hata yok \(res.failed)")
+    check(!fm.fileExists(atPath: appPath) && gone.filter { !$0.contains("/Logs/") }.allSatisfy { !fm.fileExists(atPath: $0) }, "kaldırma: seçilenler taşındı")
+    check(fm.fileExists(atPath: h + "/Library/Logs/Widget/l.log"), "kaldırma: işareti kaldırılan kaldı")
+    check(keep.allSatisfy { fm.fileExists(atPath: $0) }, "kaldırma: başka uygulamaların dosyalarına dokunulmadı")
+    check(adminAsked == [sys + "/LaunchDaemons/com.acme.Widget.daemon.plist"], "kaldırma: yalnızca izin hatası verenler yönetici ile: \(adminAsked)")
+    let script = AppUninstaller.adminTrashScript(["/Library/a b's.plist"], trashDir: "/Users/u/.Trash")
+    check(script.hasPrefix("/bin/mv '/Library/a b'\\''s.plist' '/Users/u/.Trash/a b'\\''s.plist "), "yönetici betiği tırnaklama: \(script)")
+}
+
 // MARK: Dil
 do {
     check(L10n.isTurkish, "test ortamı Türkçe")

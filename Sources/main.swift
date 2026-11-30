@@ -118,6 +118,12 @@ if arguments.contains("--clean") {
     setvbuf(stdout, nil, _IOLBF, 0)
     exit(CleanerCLI.run(arguments))
 }
+// Uygulamalar: `--apps unused|leftovers|uninstall` (arayüzsüz).
+if arguments.contains("--apps") {
+    setvbuf(stdout, nil, _IOLBF, 0)
+    let running = Set(NSWorkspace.shared.runningApplications.compactMap { $0.bundleIdentifier })
+    exit(AppsCLI.run(arguments, running: running, quit: AppQuitter.quit, adminFallback: AppQuitter.adminTrash))
+}
 // Acil kurtarma: hiçbir monitör görüntü vermiyorsa (SSH'tan da) hepsini geri açar. Örn. `workstation rescue`.
 if arguments.contains("--rescue") {
     setvbuf(stdout, nil, _IOLBF, 0)

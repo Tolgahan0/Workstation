@@ -122,6 +122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         setupStatusItem()
         wirePanelModel()
         wireCleaner()
+        wireApps()
         wireUpdater()
         wireResources()
         startRoles()

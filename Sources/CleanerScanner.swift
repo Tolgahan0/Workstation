@@ -317,7 +317,7 @@ final class CleanerScanner {
             var r = scanCategory(c)
             r.items = r.items.map { item in
                 var it = item
-                it.selected = it.isActionable
+                it.selected = it.isActionable && !c.reviewOnly
                 return it
             }
             results.append(r)
@@ -429,6 +429,7 @@ final class CleanerScanner {
         case .agentLogs: return agentLogs()
         case .trash: return trash()
         case .appCaches: return appCaches()
+        case .oldTextFiles: return oldTextFiles()
         }
     }
 
@@ -862,7 +863,7 @@ final class CleanerScanner {
             }
             if let b = rec["Build Cache"], b > 0 {
                 r.items.append(CleanItem(id: "docker:builder", category: c, path: nil, title: L("Kullanılmayan derleme önbelleği"),
-                                         detail: "docker builder prune", bytes: b, action: .command(docker, ["builder", "prune", "-f"])))
+                                         detail: "docker builder prune -a", bytes: b, action: .command(docker, ["builder", "prune", "-a", "-f"])))
             }
         } else if let b = rec["Local Volumes"], b > 0 {
             r.items.append(CleanItem(id: "docker:volumes", category: c, path: nil, title: L("Kullanılmayan birimler"),
@@ -1014,6 +1015,46 @@ final class CleanerScanner {
 
     static let appCacheSkip: Set<String> = ["CocoaPods", "ms-playwright", "pip", "Yarn", "Homebrew", "node-gyp", "CloudKit",
                                             "com.apple.bird", "FamilyCircle", "GeoServices", "familycircled"]
+
+    /// Ev klasöründe uzun süredir açılmayan .txt dosyaları. Hiçbiri seçili gelmez; kullanıcı işaretler, Çöp'e gider.
+    private func oldTextFiles() -> CategoryResult {
+        var r = CategoryResult(category: .oldTextFiles)
+        let days = settings.age(.oldTextFiles) ?? 180
+        let fm = FileManager.default
+        let maxItems = 1000
+        var stack: [(String, Int)] = [(home, 0)]
+        while let (dir, depth) = stack.popLast() {
+            if cancel.isCancelled || Date() > deadline || r.items.count >= maxItems { break }
+            guard let names = try? fm.contentsOfDirectory(atPath: dir) else { continue }
+            if dir != home && CleanerRules.isProjectListing(names) { continue }
+            for n in names {
+                let p = dir + "/" + n
+                var st = stat()
+                guard lstat(p, &st) == 0 else { continue }
+                let type = st.st_mode & S_IFMT
+                if type == S_IFDIR {
+                    if depth < settings.maxDepth + 2 && CleanerRules.shouldDescendForText(n) { stack.append((p, depth + 1)) }
+                    continue
+                }
+                guard type == S_IFREG, n.lowercased().hasSuffix(".txt"), !CleanerRules.isProtectedTextName(n) else { continue }
+                if PathGuard.check(p, home: home, neverTouch: settings.neverTouch) != nil { continue }
+                let modified = Date(timeIntervalSince1970: TimeInterval(st.st_mtimespec.tv_sec))
+                let used = SpotlightDates.lastUsed(p)
+                guard let last = CleanerRules.textLastActivity(lastUsed: used, modified: modified),
+                      !CleanerRules.isRecent(last, days: days, now: now) else { continue }
+                var it = CleanItem(id: "oldTextFiles:" + p, category: .oldTextFiles, path: p,
+                                   title: PathGuard.display(p, home: home),
+                                   detail: used == nil ? L("hiç açılmamış · %@", CleanerRules.ageText(modified)) : L("son açılma %@", CleanerRules.ageText(last)),
+                                   modified: last)
+                it.bytes = Int64(st.st_blocks) * 512
+                it.selected = false
+                r.items.append(it)
+            }
+        }
+        if r.items.count >= maxItems { r.note = L("İlk %@ dosya listelendi.", maxItems) }
+        r.items.sort { ($0.modified ?? .distantPast) < ($1.modified ?? .distantPast) }
+        return r
+    }
 
     private func appCaches() -> CategoryResult {
         var r = CategoryResult(category: .appCaches)
