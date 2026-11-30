@@ -19,7 +19,7 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.9.11</string>
+	<string>1.9.12</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -41,6 +41,8 @@
 	<string>13.0</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Uygulama Kaldırıcı, korunan uygulama verilerini Finder ile Çöp Sepeti'ne taşır.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_workstation._tcp</string>

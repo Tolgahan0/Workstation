@@ -849,3 +849,25 @@ final class CancelToken: @unchecked Sendable {
     var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return flag }
     func cancel() { lock.lock(); flag = true; lock.unlock() }
 }
+
+/// Disk halkası için oranlar (dolu · temizlenebilir · boş). Saf hesap: testlerde de kullanılır.
+struct DiskRingFractions: Equatable {
+    var used: Double = 0
+    var cleanable: Double = 0
+    var free: Double = 0
+    var known = false
+
+    init(free: Int64?, total: Int64?, cleanable: Int64) {
+        guard let f = free, let t = total, t > 0 else { return }
+        let ff = max(0, min(1, Double(f) / Double(t)))
+        let cf = max(0, min(1 - ff, Double(cleanable) / Double(t)))
+        self.free = ff
+        self.cleanable = cf
+        self.used = max(0, 1 - ff - cf)
+        self.known = true
+    }
+
+    /// Animasyon anahtarı: bayt bayt değişimler (her yenilemede birkaç KB) halkayı yeniden oynatmasın.
+    var animationKey: Int { known ? Int((used * 200).rounded()) * 1000 + Int((cleanable * 200).rounded()) : -1 }
+}
+

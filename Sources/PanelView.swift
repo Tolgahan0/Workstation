@@ -8,7 +8,7 @@ import AppKit
 
 // MARK: - Görünüm modelleri
 
-enum PanelPage { case main, settings, cleaner, apps }
+enum PanelPage { case main, settings, cleaner }
 
 /// Üst sekmeler: üç mod + Araçlar.
 enum PanelTab: Hashable {
@@ -261,7 +261,6 @@ struct PanelView: View {
         switch model.page {
         case .settings: content = AnyView(SettingsPage(model: model))
         case .cleaner: content = AnyView(CleanerPage(model: model))
-        case .apps: content = AnyView(AppsPage(model: model))
         case .main: content = AnyView(MainPage(model: model))
         }
         return VStack(alignment: .leading, spacing: 14) {
@@ -1091,15 +1090,19 @@ private struct ToolsTab: View {
 
     var body: some View {
         // Sabit yükseklikli kaydırma alanı: kartlar açılıp kapanınca popover zıplamaz; temizleyici hemen fanın altında.
+        // Tools açılınca içerik kendiliğinden en alta kayıyordu (popover ilk odağı listedeki son denetime veriyor,
+        // ScrollView ona kayıyor): her açılışta en üste sabitle.
+        ScrollViewReader { proxy in
         ScrollView(.vertical, showsIndicators: true) {
             VStack(alignment: .leading, spacing: 10) {
+                Color.clear.frame(height: 0).id("toolsTop")
                 SectionTitle(text: L("FAN KONTROLÜ"))
                 FanToolCard(model: model)
                 SectionTitle(text: L("DİSK TEMİZLEYİCİ"))
                 DiskCleanerCard(cleaner: model.cleaner)
                 AutoCleanQuickCard(cleaner: model.cleaner, openSettings: { model.page = .settings })
                 SectionTitle(text: L("UYGULAMALAR"))
-                AppsToolCard(apps: model.apps, open: { model.page = .apps })
+                AppsToolCard(apps: model.apps)
                 SectionTitle(text: L("KAYNAKLAR"))
                 ResourcesCard(res: model.resources)
                 IdleCloserCard(res: model.resources)
@@ -1112,6 +1115,12 @@ private struct ToolsTab: View {
             .transaction { $0.animation = nil }
         }
         .frame(height: 470)
+        .onAppear {
+            for d in [0.0, 0.05, 0.25, 0.6] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + d) { proxy.scrollTo("toolsTop", anchor: .top) }
+            }
+        }
+        }
     }
 }
 

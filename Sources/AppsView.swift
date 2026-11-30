@@ -21,17 +21,50 @@ enum AppQuitter {
         !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty
     }
 
-    /// İzin hatası veren öğeleri yönetici parolasıyla (macOS'un kendi penceresi) kullanıcının Çöp'üne taşır.
+    /// İzin hatası veren öğeler için sırayla: NSWorkspace.recycle → Finder ("delete", gerekirse parola sorar) →
+    /// yönetici parolasıyla mv. Her yol ayrı denenir; sonuç dosyanın hâlâ var olup olmadığına bakılarak verilir.
     static func adminTrash(_ paths: [String]) -> [String: String] {
-        let trash = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".Trash").path
-        let script = AppUninstaller.adminTrashScript(paths, trashDir: trash)
-        let esc = script.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-        let r = Shell.run("/usr/bin/osascript", ["-e", "do shell script \"\(esc)\" with administrator privileges"], timeout: 300)
-        guard r.succeeded else {
-            let why = r.stderr.contains("-128") ? L("parola girilmedi") : String(r.stderr.suffix(160))
-            return Dictionary(uniqueKeysWithValues: paths.map { ($0, why) })
+        let fm = FileManager.default
+        func remaining(_ ps: [String]) -> [String] { ps.filter { fm.fileExists(atPath: $0) } }
+        var left = paths
+        // 1) NSWorkspace (Finder ile aynı dosya işlemi).
+        let done = DispatchSemaphore(value: 0)
+        var finished = false
+        NSWorkspace.shared.recycle(left.map { URL(fileURLWithPath: $0) }) { _, _ in finished = true; done.signal() }
+        if Thread.isMainThread {
+            let until = Date().addingTimeInterval(30)
+            while !finished && Date() < until { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
+        } else {
+            _ = done.wait(timeout: .now() + 30)
         }
-        return Dictionary(uniqueKeysWithValues: paths.filter { FileManager.default.fileExists(atPath: $0) }.map { ($0, L("taşınamadı")) })
+        left = remaining(left)
+        if !left.isEmpty {
+            // 2) Finder: korunan kapsayıcıları (~/Library/Containers) taşıyabilen tek yol; yönetici gerekirse kendisi sorar.
+            let r = Shell.run("/usr/bin/osascript", ["-e", AppUninstaller.finderTrashScript(left)], timeout: 300)
+            if !r.succeeded { Log.warn("Kaldırıcı: Finder ile taşıma: \(r.stderr.trimmingCharacters(in: .whitespacesAndNewlines).suffix(200))") }
+            left = remaining(left)
+        }
+        let containers = left.filter { $0.contains("/Library/Containers/") || $0.contains("/Library/Group Containers/") }
+        let others = left.filter { !containers.contains($0) }
+        var cancelled = false
+        if !others.isEmpty {
+            // 3) Yönetici parolası (macOS penceresi) — /Library altındaki root dosyaları için.
+            let trash = fm.homeDirectoryForCurrentUser.appendingPathComponent(".Trash").path
+            let script = AppUninstaller.adminTrashScript(others, trashDir: trash)
+            let esc = script.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+            let r = Shell.run("/usr/bin/osascript", ["-e", "do shell script \"\(esc)\" with administrator privileges"], timeout: 300)
+            cancelled = r.stderr.contains("-128")
+            left = remaining(left)
+        }
+        var out: [String: String] = [:]
+        for p in left {
+            if containers.contains(p) {
+                out[p] = L("macOS uygulama verisini koruyor: Finder'da göster ile açıp Çöp'e sürükle ya da Workstation'a Tam Disk Erişimi ver")
+            } else {
+                out[p] = cancelled ? L("parola girilmedi") : L("taşınamadı")
+            }
+        }
+        return out
     }
 }
 
@@ -50,7 +83,9 @@ final class AppsModel: ObservableObject {
     @Published var removing = false
     @Published var confirming = false
     @Published var targetRunning = false
-    @Published var note: String?
+    @Published var note: String? { didSet { noteIsError = false } }
+    @Published var noteIsError = false
+    @Published var dropTargeted = false
 
     var onScan: () -> Void = {}
     var onPick: () -> Void = {}
@@ -58,6 +93,7 @@ final class AppsModel: ObservableObject {
     var onUninstall: () -> Void = {}
     var onReveal: (String) -> Void = { _ in }
     var onOpenPage: () -> Void = {}
+    var onDropApp: (URL) -> Void = { _ in }
 
     var busy: Bool { scanning || planning || removing }
     var selectedBytes: Int64 { plan.filter { $0.selected }.reduce(0) { $0 + $1.bytes } }
@@ -69,22 +105,37 @@ final class AppsModel: ObservableObject {
         confirming = false
     }
 
-    func clearTarget() { target = nil; plan = []; confirming = false }
+    func clearTarget() { target = nil; plan = []; confirming = false; Self.savePending(nil, []) }
+
+    // Yarım kalan kaldırma (ör. korunan kapsayıcılar taşınamadı): pencere yeniden açılınca kalanlar geri gelir.
+    struct Pending: Codable { var app: AppRecord; var items: [LeftoverItem] }
+    static let pendingKey = "uninstallPending"
+    static func savePending(_ app: AppRecord?, _ items: [LeftoverItem]) {
+        if let a = app, !items.isEmpty, let d = try? JSONEncoder().encode(Pending(app: a, items: items)) {
+            UserDefaults.standard.set(d, forKey: pendingKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: pendingKey)
+        }
+    }
+    static func loadPending() -> Pending? {
+        guard let d = UserDefaults.standard.data(forKey: pendingKey), var p = try? JSONDecoder().decode(Pending.self, from: d) else { return nil }
+        p.items = p.items.filter { FileManager.default.fileExists(atPath: $0.path) }
+        return p.items.isEmpty ? nil : p
+    }
 }
 
 // MARK: - Tools kartı
 
 struct AppsToolCard: View {
     @ObservedObject var apps: AppsModel
-    let open: () -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(L("Uygulamalar")).font(.system(size: 12, weight: .semibold))
             Text(L("Uzun süredir açmadığın uygulamaları gör; istediğini tüm kalıntılarıyla Çöp'e taşı."))
                 .font(.system(size: 10)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
-                SmallButton(title: L("Kullanılmayanları bul"), icon: "clock.arrow.circlepath", prominent: true) { open(); apps.onScan() }
-                SmallButton(title: L("Uygulama kaldır…"), icon: "trash", prominent: false) { open(); apps.onPick() }
+                SmallButton(title: L("Kullanılmayanları bul"), icon: "clock.arrow.circlepath", prominent: true) { apps.onOpenPage(); apps.onScan() }
+                SmallButton(title: L("Kaldırıcı"), icon: "trash", prominent: false) { apps.onOpenPage() }
                 Spacer()
             }
         }
@@ -92,30 +143,54 @@ struct AppsToolCard: View {
     }
 }
 
-// MARK: - Sayfa
+// MARK: - Pencere (popover değil: dosya seçici ve onay penceresi paneli kapatmasın)
 
-struct AppsPage: View {
-    @ObservedObject var model: PanelModel
+struct UninstallerWindowView: View {
+    @ObservedObject var apps: AppsModel
+
     var body: some View {
-        let apps = model.apps
-        return VStack(alignment: .leading, spacing: 10) {
-            Button(action: { model.page = .main }) { Label(L("Geri"), systemImage: "chevron.left") }
-                .buttonStyle(.plain).foregroundColor(.secondary).font(.system(size: 12, weight: .medium))
-            ScrollView(.vertical, showsIndicators: true) {
-                VStack(alignment: .leading, spacing: 10) {
-                    if apps.target != nil {
-                        UninstallCard(apps: apps)
-                    }
-                    UnusedAppsCard(apps: apps)
-                }
-                .padding(.trailing, 4)
+        ScrollView(.vertical, showsIndicators: true) {
+            VStack(alignment: .leading, spacing: 12) {
+                AppDropZone(apps: apps)
+                if apps.target != nil { UninstallCard(apps: apps) }
+                UnusedAppsCard(apps: apps)
             }
-            .frame(height: 470)
+            .padding(16)
+        }
+        .frame(minWidth: 460, idealWidth: 480, minHeight: 520, idealHeight: 640)
+        .background(VisualEffectBackground().ignoresSafeArea())
+        .preferredColorScheme(.dark)
+        .onDrop(of: [.fileURL], isTargeted: Binding(get: { apps.dropTargeted }, set: { apps.dropTargeted = $0 })) { providers in
+            guard let p = providers.first else { return false }
+            _ = p.loadObject(ofClass: URL.self) { url, _ in
+                guard let u = url else { return }
+                DispatchQueue.main.async { apps.onDropApp(u) }
+            }
+            return true
         }
     }
 }
 
-private struct UnusedAppsCard: View {
+private struct AppDropZone: View {
+    @ObservedObject var apps: AppsModel
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "square.and.arrow.down.on.square").font(.system(size: 22)).foregroundColor(.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L("Kaldırmak istediğin uygulamayı buraya sürükle")).font(.system(size: 12, weight: .semibold))
+                Text(L("ya da seç; önce tüm kalıntılar listelenir, sen onaylamadan hiçbir şey taşınmaz."))
+                    .font(.system(size: 10)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            SmallButton(title: L("Uygulama seç…"), icon: "plus.app", prominent: true) { apps.onPick() }
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 10)
+            .strokeBorder(apps.dropTargeted ? Color.accentColor : Color.white.opacity(0.2), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
+    }
+}
+
+struct UnusedAppsCard: View {
     @ObservedObject var apps: AppsModel
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -133,11 +208,12 @@ private struct UnusedAppsCard: View {
                 .controlSize(.small)
                 Spacer()
                 SmallButton(title: L("Tara"), icon: "magnifyingglass", prominent: apps.unused == nil) { apps.onScan() }
-                SmallButton(title: L("Başka uygulama…"), icon: "plus.app", prominent: false) { apps.onPick() }
             }
             Text(L("Yalnızca listelenir, hiçbir şey kendiliğinden silinmez. Apple uygulamaları ve şu an açık olanlar gösterilmez."))
                 .font(.system(size: 9)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
-            if let n = apps.note { Text(n).font(.system(size: 10)).foregroundColor(.orange).fixedSize(horizontal: false, vertical: true) }
+            if let n = apps.note {
+                Text(n).font(.system(size: 10)).foregroundColor(apps.noteIsError ? .orange : .green).fixedSize(horizontal: false, vertical: true)
+            }
             if let list = apps.unused {
                 if list.isEmpty {
                     Text(L("%@ günden uzun süredir açılmayan uygulama yok.", apps.days)).font(.system(size: 10)).foregroundColor(.secondary)
@@ -174,7 +250,7 @@ private struct UnusedAppRow: View {
     }
 }
 
-private struct UninstallCard: View {
+struct UninstallCard: View {
     @ObservedObject var apps: AppsModel
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {

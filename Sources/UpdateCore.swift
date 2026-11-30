@@ -99,8 +99,15 @@ struct UpdateSettings: Codable, Equatable {
 }
 
 enum UpdatePolicy {
-    /// Açılışta + saatte bir (tek zamanlayıcı, yoklama yok).
-    static let checkInterval: TimeInterval = 3600
+    /// Açılışta + 15 dakikada bir (tek zamanlayıcı). GitHub'ın anahtarsız sınırı saatte 60 istek: 4/saat rahat sığar.
+    static let checkInterval: TimeInterval = 900
+    /// Panel açılınca, son kontrol bundan eskiyse hemen bakılır (yeni yayın çıkınca simge beklemeden kırmızı olsun).
+    static let panelOpenMinAge: TimeInterval = 120
+
+    static func shouldCheckOnPanelOpen(lastChecked: Date?, now: Date = Date()) -> Bool {
+        guard let l = lastChecked else { return true }
+        return now.timeIntervalSince(l) > panelOpenMinAge
+    }
 
     /// Aynı sürüm için yalnızca bir kez bildirim.
     static func shouldNotify(version: String, lastNotified: String?) -> Bool { version != lastNotified }

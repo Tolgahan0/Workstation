@@ -22,6 +22,18 @@ enum L10n {
     }
 
     static let en: [String: String] = [
+        "Uygulama Kaldırıcı": "App Uninstaller",
+        "Önceki kaldırmadan kalan %@ öğe listelendi.": "Listed %@ items left over from the previous uninstall.",
+        "Seç": "Choose",
+        "Dolu %@ · Temizlenebilir %@ · Boş %@ / %@": "Used %@ · Cleanable %@ · Free %@ / %@",
+        "Dolu %@": "Used %@",
+        "Temizlenebilir": "Cleanable",
+        "Boş": "Free",
+        "macOS uygulama verisini koruyor: Finder'da göster ile açıp Çöp'e sürükle ya da Workstation'a Tam Disk Erişimi ver": "macOS protects this app data: use Show in Finder and drag it to the Trash, or give Workstation Full Disk Access",
+        "Kaldırıcı": "Uninstaller",
+        "Kaldırmak istediğin uygulamayı buraya sürükle": "Drag the app you want to uninstall here",
+        "ya da seç; önce tüm kalıntılar listelenir, sen onaylamadan hiçbir şey taşınmaz.": "or choose it; all leftovers are listed first, nothing is moved until you confirm.",
+        "Uygulama seç…": "Choose app…",
         "hiç açılmamış · %@": "never opened · %@",
         "son açılma %@": "last opened %@",
         "İlk %@ dosya listelendi.": "Only the first %@ files are listed.",
@@ -99,7 +111,7 @@ enum L10n {
         "Workstation %@ hazır — güncellemek için tıkla": "Workstation %@ is ready — click to update",
         "Tek tıkla indirir, doğrular, kurar ve yeniden açar.": "One click downloads, verifies, installs and relaunches.",
         "Yayın bulunamadı": "Release not found",
-        "Şu an %@ kullanıyorsun. Açılışta, uyanınca ve saatte bir yeni sürüm var mı diye bakılır; varsa menü çubuğu simgesi kırmızı olur.": "You're on %@. Checks for a new version at launch, on wake and every hour; the menu bar icon turns red when one is available.",
+        "Şu an %@ kullanıyorsun. Açılışta, uyanınca, panel açılınca ve 15 dakikada bir yeni sürüm var mı diye bakılır; varsa menü çubuğu simgesi kırmızı olur.": "You're on %@. Checks for a new version at launch, on wake, when the panel opens and every 15 minutes; the menu bar icon turns red when one is available.",
         "Bildirimler kapalı: yeni sürüm bildirimi gelmez (simge yine kırmızı olur).": "Notifications are off: you won't get a new-version notification (the icon still turns red).",
         "GitHub anahtarı gerekmez (isteğe bağlı)": "No GitHub token needed (optional)",
         "DİSK TEMİZLEYİCİ": "DISK CLEANER",

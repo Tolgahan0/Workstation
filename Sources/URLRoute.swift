@@ -25,6 +25,10 @@ enum URLRoute: Equatable {
     case inputAccess
     /// Panelin monitör listesini günlüğe yazar (teşhis): workstation://monitors
     case monitors
+    /// Uygulama Kaldırıcı penceresi: workstation://apps[?app=/Applications/X.app][&scan=1]
+    case apps(app: String?, scan: Bool, bundle: String? = nil, name: String? = nil)
+    /// Paneli aç: workstation://panel[/tools|desktop|sleep|remote]
+    case panel(tab: String?)
 
     static func parse(_ str: String, scheme: String = "workstation") -> URLRoute? {
         let full = str.contains("://") ? str : "\(scheme)://\(str)"
@@ -51,6 +55,12 @@ enum URLRoute: Equatable {
             return .fit(r)
         case "monitors", "monitorler":
             return .monitors
+        case "apps", "uygulamalar", "uninstall", "kaldir":
+            let app = q("app").flatMap { $0.isEmpty ? nil : $0 }
+            return .apps(app: app, scan: q("scan") == "1" || pathParts.first?.lowercased() == "scan",
+                         bundle: q("bundle").flatMap { $0.isEmpty ? nil : $0 }, name: q("name"))
+        case "panel":
+            return .panel(tab: pathParts.first?.lowercased())
         case "input", "girdi":
             switch (pathParts.first ?? "test").lowercased() {
             case "access", "izin": return .inputAccess

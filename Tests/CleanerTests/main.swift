@@ -317,7 +317,22 @@ do {
 
 // MARK: Güncelleme bildirimi, depo adı, test beslemesi
 do {
-    check(UpdatePolicy.checkInterval == 3600, "saatte bir kontrol")
+    check(UpdatePolicy.checkInterval == 900, "15 dakikada bir kontrol")
+    func v(_ s: String) -> SemVer { SemVer(s)! }
+    // Regresyon (simge kırmızı olmuyor): iki basamaklı yamalar sayısal karşılaştırılır, metin olarak değil.
+    check(v("1.9.10") > v("1.9.9") && v("1.9.12") > v("1.9.11") && v("1.10.0") > v("1.9.99"), "1.9.10 > 1.9.9 (sayısal)")
+    let multi = try! JSONDecoder().decode([GitHubRelease].self, from: """
+    [{"tag_name":"v1.9.9","prerelease":false,"assets":[]},{"tag_name":"v1.9.12","prerelease":false,"assets":[]},
+     {"tag_name":"v1.9.11","prerelease":false,"assets":[]},{"tag_name":"v1.9.10","prerelease":false,"assets":[]}]
+    """.data(using: .utf8)!)
+    check(UpdatePolicy.pick(multi, current: v("1.9.11"), beta: false)?.tag_name == "v1.9.12", "1.9.11 kuruluyken 1.9.12 bulunur")
+    check(UpdatePolicy.pick(multi, current: v("1.9.9"), beta: true)?.tag_name == "v1.9.12", "1.9.9 kuruluyken en yeni 1.9.12")
+    check(UpdatePolicy.pick(multi, current: v("1.9.12"), beta: true) == nil, "en yenisi kuruluyken yok")
+    // Panel açılınca kontrol: 2 dk'dan eskiyse.
+    let t0 = Date()
+    check(UpdatePolicy.shouldCheckOnPanelOpen(lastChecked: nil, now: t0), "hiç bakılmadıysa panelde kontrol")
+    check(!UpdatePolicy.shouldCheckOnPanelOpen(lastChecked: t0.addingTimeInterval(-30), now: t0), "az önce bakıldıysa kontrol yok")
+    check(UpdatePolicy.shouldCheckOnPanelOpen(lastChecked: t0.addingTimeInterval(-600), now: t0), "10 dk önce bakıldıysa kontrol")
     check(UpdatePolicy.shouldNotify(version: "1.9.1", lastNotified: nil), "ilk kez bildir")
     check(!UpdatePolicy.shouldNotify(version: "1.9.1", lastNotified: "1.9.1"), "aynı sürüm için bir kez")
     check(UpdatePolicy.shouldNotify(version: "1.9.2", lastNotified: "1.9.1"), "yeni sürüm yeniden bildirilir")
@@ -666,6 +681,38 @@ do {
     check(adminAsked == [sys + "/LaunchDaemons/com.acme.Widget.daemon.plist"], "kaldırma: yalnızca izin hatası verenler yönetici ile: \(adminAsked)")
     let script = AppUninstaller.adminTrashScript(["/Library/a b's.plist"], trashDir: "/Users/u/.Trash")
     check(script.hasPrefix("/bin/mv '/Library/a b'\\''s.plist' '/Users/u/.Trash/a b'\\''s.plist "), "yönetici betiği tırnaklama: \(script)")
+    let two = AppUninstaller.adminTrashScript(["/a", "/b"], trashDir: "/T")
+    check(two.components(separatedBy: "; ").count == 3 && !two.contains("&&") && two.hasSuffix("exit 0"),
+          "yönetici betiği: her öğe bağımsız (biri başarısızsa diğerleri yine taşınır)")
+    check(AppUninstaller.finderTrashScript(["/x/a\"b"]) == "tell application \"Finder\" to delete {POSIX file \"/x/a\\\"b\"}", "Finder betiği tırnaklama")
+    check(m("TC3Q7MAJXF.com.acme.Widget.Helper", .groupContainers), "grup kapsayıcısı: TEAMID.kimlik.Helper")
+    check(!m("TC3Q7MAJXF.com.acme.WidgetX", .groupContainers), "grup kapsayıcısı: başka kimlik eşleşmez")
+    // Paketi zaten silinmiş uygulama: yalnızca kalıntılar.
+    mk(h + "/Library/Caches/com.acme.Widget/again")
+    let ghost = AppUninstaller.ghost(bundleID: bid, name: "Widget Pro")
+    let gplan = AppUninstaller.plan(for: ghost, home: h, systemLibrary: sys)
+    check(gplan.map { $0.path } == [h + "/Library/Caches/com.acme.Widget"], "kalıntı-only plan: \(gplan.map { $0.path })")
+    check(!AppUninstaller.isAllowedTarget("/", app: ghost, home: h, systemLibrary: sys), "boş yollu uygulama kök izni vermez")
+}
+
+// MARK: Kaldırıcı/panel adresleri ve disk halkası
+do {
+    check(URLRoute.parse("workstation://apps") == .apps(app: nil, scan: false), "apps adresi")
+    check(URLRoute.parse("workstation://apps?app=/Users/u/Applications/X.app&scan=1") == .apps(app: "/Users/u/Applications/X.app", scan: true), "apps?app=…&scan=1")
+    check(URLRoute.parse("workstation://panel/tools") == .panel(tab: "tools"), "panel/tools")
+    let f = DiskRingFractions(free: 262, total: 494, cleanable: 19)
+    check(f.known && abs(f.used + f.cleanable + f.free - 1) < 1e-9, "halka dilimleri toplamı 1")
+    check(abs(f.free - 262.0 / 494) < 1e-9 && abs(f.cleanable - 19.0 / 494) < 1e-9, "halka: boş ve temizlenebilir oranı")
+    let over = DiskRingFractions(free: 90, total: 100, cleanable: 50)
+    check(abs(over.cleanable - 0.1) < 1e-9 && over.used == 0, "temizlenebilir doludan büyük olamaz")
+    check(!DiskRingFractions(free: nil, total: 100, cleanable: 0).known, "ölçülmemiş disk")
+    // Regresyon (halka her açılışta yeniden oynuyordu): birkaç KB'lık değişim animasyon anahtarını değiştirmez.
+    let t: Int64 = 494_000_000_000
+    let a1 = DiskRingFractions(free: 262_000_000_000, total: t, cleanable: 19_200_000_000)
+    let a2 = DiskRingFractions(free: 262_000_040_960, total: t, cleanable: 19_200_000_000)
+    check(a1.animationKey == a2.animationKey, "halka: küçük değişim animasyonu tetiklemez")
+    let a3 = DiskRingFractions(free: 262_000_000_000, total: t, cleanable: 0)
+    check(a1.animationKey != a3.animationKey, "halka: temizlik sonrası değişim canlandırılır")
 }
 
 // MARK: Dil

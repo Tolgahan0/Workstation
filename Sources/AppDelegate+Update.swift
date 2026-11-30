@@ -1,6 +1,6 @@
 import Cocoa
 
-// Güncelleyici bağlantısı: açılıştan kısa süre sonra, uyanınca ve saatte bir kontrol (tek zamanlayıcı).
+// Güncelleyici bağlantısı: açılıştan kısa süre sonra, uyanınca ve panel açılınca ve 15 dakikada bir kontrol (tek zamanlayıcı).
 extension AppDelegate {
 
     var currentAppVersion: String {
@@ -41,7 +41,7 @@ extension AppDelegate {
         scheduleUpdateCheck(after: 20)
     }
 
-    /// Tek seferlik zamanlayıcı; her kontrolden sonra 1 saat sonrasına yeniden kurulur.
+    /// Tek seferlik zamanlayıcı; her kontrolden sonra 15 dk sonrasına yeniden kurulur.
     func scheduleUpdateCheck(after delay: TimeInterval) {
         updateTimer?.invalidate()
         let t = Timer(timeInterval: max(5, delay), repeats: false) { [weak self] _ in
@@ -52,7 +52,7 @@ extension AppDelegate {
         updateTimer = t
     }
 
-    /// Uykudan uyanınca: son kontrol 1 saatten eskiyse kısa süre sonra kontrol et.
+    /// Uykudan uyanınca: son kontrol 15 dk'dan eskiyse kısa süre sonra kontrol et.
     func updateCheckAfterWake() {
         let last = panelModel.updater.lastChecked ?? .distantPast
         if Date().timeIntervalSince(last) > UpdatePolicy.checkInterval { scheduleUpdateCheck(after: 60) }

@@ -195,7 +195,7 @@ struct UpdateSettingsCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             CardTitleRow(icon: "arrow.down.circle", title: L("Güncellemeler"),
-                         subtitle: L("Şu an %@ kullanıyorsun. Açılışta, uyanınca ve saatte bir yeni sürüm var mı diye bakılır; varsa menü çubuğu simgesi kırmızı olur.", currentVersion))
+                         subtitle: L("Şu an %@ kullanıyorsun. Açılışta, uyanınca, panel açılınca ve 15 dakikada bir yeni sürüm var mı diye bakılır; varsa menü çubuğu simgesi kırmızı olur.", currentVersion))
             UpdateStatusRow(updater: updater)
             if updater.notificationsDenied {
                 HStack(spacing: 6) {

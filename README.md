@@ -139,15 +139,17 @@ Xcode, Android, JavaScript, CocoaPods, Homebrew, Docker, Python/Rust/Go ve Claud
 
 > Çöp'e taşınan dosyalar Çöp boşaltılana kadar yer kaplamaya devam eder.
 
-**Tara → Temizle:** Tarama hiçbir şeyi silmez. Tools kartında taramadan sonra **Temizle (X GB)** düğmesi çıkar; bir kez daha onaylayınca temizlik başlar. Son temizliğin sonucu kategori kategori (açılan alan, atlananlar ve hatalar) temizleyici sayfasında görünür; `workstation clean --yes` aynı dökümü yazar. Docker derleme önbelleği artık `docker builder prune -a` ile tamamen temizlenir ve açılan alan `docker system df` ile önce/sonra ölçülür (eskiden yalnızca "sahipsiz" kayıtlar silindiği için raporlanan GB'lar açılmıyordu).
+**Disk halkası:** Tools'taki disk kartında halka üç parçadır — gri dolu, mavi temizlenebilir (Temizle düğmesiyle aynı renk), yeşil boş (%20 altı turuncu, %10 altı kırmızı); ortada boş yüzde ve GB yazar, üstüne gelince ayrıntı çıkar.
+
+**Tara → Temizle:** Tarama hiçbir şeyi silmez. Tools kartında taramadan sonra **Temizle** düğmesi çıkar; bir kez daha onaylayınca temizlik başlar. Son temizliğin sonucu kategori kategori (açılan alan, atlananlar ve hatalar) temizleyici sayfasında görünür; `workstation clean --yes` aynı dökümü yazar. Docker derleme önbelleği artık `docker builder prune -a` ile tamamen temizlenir ve açılan alan `docker system df` ile önce/sonra ölçülür (eskiden yalnızca "sahipsiz" kayıtlar silindiği için raporlanan GB'lar açılmıyordu).
 
 **Uzun süredir açılmayan .txt dosyaları:** Ev klasöründe (Library, gizli klasörler, `node_modules` ve proje klasörleri hariç) son açılması (Spotlight `kMDItemLastUsedDate`, yoksa değişiklik tarihi) eşikten (varsayılan 180 gün, kategori kartından ayarlanır) eski `.txt`'ler listelenir. **Hiçbiri seçili gelmez**, otomatik modda ve `clean --yes`'te asla silinmez; işaretlediklerin Çöp'e gider. `requirements.txt`, `CMakeLists.txt`, `LICENSE.txt` gibi proje dosyaları hiç listelenmez.
 
 ### Uygulamalar
-Tools › **Uygulamalar** kartı:
+Tools › **Uygulamalar** kartı ayrı bir **Uygulama Kaldırıcı** penceresi açar (menü panelinin içinde değil — panel dosya seçici açılınca kapanıyordu). Pencereye uygulamayı **sürükleyip bırakabilir**, **Uygulama seç…** ile (pencereye bağlı sayfa olarak açılır) seçebilir ya da kullanılmayanlar listesinden **Kaldır…** diyebilirsin. `workstation://apps` · `workstation://apps?app=/Applications/X.app` · `workstation://apps?bundle=com.foo.App&name=X` (paketi silinmiş uygulamanın kalıntıları).
 
 - **Kullanılmayanları bul:** `/Applications` ve `~/Applications`'ta eşikten (30–730 gün, varsayılan 120) uzun süredir açılmayan uygulamalar boyut ve son açılma tarihiyle listelenir. Apple uygulamaları ve şu an açık olanlar gösterilmez. **Yalnızca liste — hiçbir şey kendiliğinden silinmez.**
-- **Uygulama kaldır…:** Listeden ya da herhangi bir uygulamayı seç; paket ve kalıntıları (`~/Library` ve `/Library` altındaki Application Support, Caches, Preferences, Containers, Group Containers, Saved Application State, Logs, HTTPStorages, WebKit, Cookies, LaunchAgents/Daemons, PrivilegedHelperTools) boyutlarıyla seçili gelir; istemediğinin işaretini kaldırırsın. **Çöp'e taşı → Evet, kaldır** dedikten sonra uygulama açıksa kapatılır ve her şey **Çöp Sepeti'ne** taşınır (geri alınabilir). Yönetici izni gereken öğeler için macOS parola sorar.
+- **Uygulama kaldır…:** Listeden ya da herhangi bir uygulamayı seç; paket ve kalıntıları (`~/Library` ve `/Library` altındaki Application Support, Caches, Preferences, Containers, Group Containers, Saved Application State, Logs, HTTPStorages, WebKit, Cookies, LaunchAgents/Daemons, PrivilegedHelperTools) boyutlarıyla seçili gelir; istemediğinin işaretini kaldırırsın. **Çöp'e taşı → Evet, kaldır** dedikten sonra uygulama açıksa kapatılır ve her şey **Çöp Sepeti'ne** taşınır (geri alınabilir). Önce Finder/NSWorkspace ile taşınır; olmazsa yönetici izniyle (macOS parola sorar) öğe öğe denenir — biri başarısız olsa diğerleri yine taşınır. macOS'un koruduğu `~/Library/Containers` öğeleri taşınamazsa liste pencerede kalır; Finder'da göster ile Çöp'e sürükleyebilir ya da Workstation'a Tam Disk Erişimi verebilirsin.
 - **Eşleştirme muhafazakârdır:** yalnızca tam paket kimliği (`com.foo.App`, `com.foo.App.plist`, `TEAMID.com.foo.App`…), kimliğin harfi harfine uzantıları (`com.foo.App.helper`) ya da Application Support/Caches/Logs'ta **tam uygulama adı**. Ortak üretici klasörleri (`Google`, `Adobe`, `JetBrains`…) asla seçilmez; yalnızca içlerindeki ürüne özel alt klasör (ör. `Google/Chrome`). Başka bir kurulu uygulamanın kimliğine ait dosyalar (ör. `com.google.chrome.for.testing`) dışarıda kalır.
 - Komut satırı: `workstation apps unused [--days N]`, `workstation apps leftovers <Uygulama>`, `workstation apps uninstall <Uygulama>` (deneme) / `--yes` (Çöp'e taşır).
 
@@ -170,7 +172,7 @@ Kestirmeler › yeni kestirme › **URL'yi Aç** → yukarıdaki adreslerden bir
 
 ## Otomatik güncelleme
 
-Uygulama açılıştan kısa süre sonra, uykudan uyanınca ve saatte bir GitHub'daki son sürüme bakar. Yeni sürüm varsa menü çubuğu simgesi kırmızı olur ve başlıkta **"Güncelleme var"** rozeti çıkar; **Ayarlar › Güncelleme › Güncelle**'ye basman yeter.
+Uygulama açılıştan kısa süre sonra, uykudan uyanınca, panel her açıldığında (son bakıştan 2 dk geçtiyse) ve 15 dakikada bir GitHub'daki son sürüme bakar. Yeni sürüm varsa menü çubuğu simgesi kırmızı olur ve başlıkta **"Güncelleme var"** rozeti çıkar; **Ayarlar › Güncelleme › Güncelle**'ye basman yeter.
 
 ```mermaid
 flowchart LR
@@ -253,7 +255,7 @@ Tests/run-tests.sh                 # çekirdek testleri (macOS ya da Linux)
 - **Yeni sürüm yayınlamak:** `VERSION`'ı artır, `scripts/version.sh sync` çalıştır, commit'le, sonra
 
   ```bash
-  git tag v1.9.11 && git push origin v1.9.11
+  git tag v1.9.12 && git push origin v1.9.12
   ```
 
   GitHub Actions ([`release.yml`](.github/workflows/release.yml)) testleri çalıştırır, evrensel derler ve sürüme `Workstation-<sürüm>.dmg`, `.zip`, `SHA256SUMS.txt` ve `latest.json` ekler. Sürüm adında `-` varsa (ör. `v1.9.0-beta.1`) beta olarak yayınlanır.

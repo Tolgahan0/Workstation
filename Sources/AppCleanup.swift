@@ -238,7 +238,11 @@ enum LeftoverMatcher {
             return exact || extended
         case .groupContainers:
             // TEAMID.com.foo.App, group.com.foo.App
-            return e == bid || e == "group." + bid || (e.hasSuffix("." + bid) && !e.dropLast(bid.count + 1).contains("."))
+            if e == bid || e == "group." + bid { return true }
+            // TEAMID.com.foo.App ya da TEAMID.com.foo.App.Helper (TEAMID noktasız tek parça)
+            guard let dot = entry.firstIndex(of: ".") else { return false }
+            let rest = String(entry[entry.index(after: dot)...])
+            return rest.lowercased() == bid || rest.hasPrefix(bundleID + ".")
         case .applicationSupport, .caches, .logs:
             if exact || extended { return true }
             guard loc.allowsNameMatch else { return false }
@@ -283,7 +287,8 @@ enum AppUninstaller {
     static func plan(for app: AppRecord, home: String, systemLibrary: String = "/Library",
                      others: Set<String> = [], cancel: CancelToken? = nil) -> [LeftoverItem] {
         let fm = FileManager.default
-        var out: [LeftoverItem] = [LeftoverItem(path: app.path, kind: "app", bytes: DiskUsage.measure(app.path, cancel: cancel).bytes)]
+        // Paketi zaten silinmiş uygulama (yalnızca kalıntılar): yol boş.
+        var out: [LeftoverItem] = app.path.isEmpty ? [] : [LeftoverItem(path: app.path, kind: "app", bytes: DiskUsage.measure(app.path, cancel: cancel).bytes)]
         let names = app.altNames.isEmpty ? [app.name] : app.altNames
         var seen = Set([app.path])
         for (lib, system) in [(home + "/Library", false), (systemLibrary, true)] {
@@ -315,7 +320,7 @@ enum AppUninstaller {
     /// Güvenlik: yalnızca uygulama paketi ya da bilinen Library alt klasörlerindeki öğeler taşınabilir.
     static func isAllowedTarget(_ path: String, app: AppRecord, home: String, systemLibrary: String = "/Library") -> Bool {
         let p = PathGuard.normalize(path)
-        if p == PathGuard.normalize(app.path) { return p.hasSuffix(".app") }
+        if !app.path.isEmpty, p == PathGuard.normalize(app.path) { return p.hasSuffix(".app") }
         for lib in [home + "/Library", systemLibrary] {
             for loc in LeftoverLocation.allCases {
                 let dir = PathGuard.normalize(lib + "/" + loc.rawValue)
@@ -371,13 +376,27 @@ enum AppUninstaller {
     }
 
     /// Yönetici yetkisiyle Çöp'e taşıma betiği (osascript "with administrator privileges" için).
+    /// Her öğe bağımsız taşınır (biri başarısız olursa diğerleri yine denenir; eskiden `&&` zinciri ilk hatada
+    /// hepsini durduruyor ve hepsine aynı hatayı yazıyordu). Sonuç, sonradan dosya var mı diye bakılarak belirlenir.
     static func adminTrashScript(_ paths: [String], trashDir: String) -> String {
         func q(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
         return paths.map { p in
             let base = (p as NSString).lastPathComponent
             let dest = trashDir + "/" + base + " " + String(UUID().uuidString.prefix(6))
-            return "/bin/mv \(q(p)) \(q(dest))"
-        }.joined(separator: " && ")
+            return "/bin/mv \(q(p)) \(q(dest)) 2>/dev/null"
+        }.joined(separator: "; ") + "; exit 0"
+    }
+
+    /// Finder ile Çöp'e taşıma betiği (Finder, korunan uygulama kapsayıcılarını da taşıyabilir; gerekirse parola sorar).
+    static func finderTrashScript(_ paths: [String]) -> String {
+        func q(_ s: String) -> String { "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\"" }
+        let items = paths.map { "POSIX file \(q($0))" }.joined(separator: ", ")
+        return "tell application \"Finder\" to delete {\(items)}"
+    }
+
+    /// Paketi zaten silinmiş uygulama için yalnızca kalıntı kaydı.
+    static func ghost(bundleID: String, name: String) -> AppRecord {
+        AppRecord(path: "", name: name.isEmpty ? bundleID : name, bundleID: bundleID, altNames: name.isEmpty ? [] : [name])
     }
 }
 

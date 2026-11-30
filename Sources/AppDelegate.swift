@@ -20,6 +20,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var statusItem: NSStatusItem!
     /// Popover ve içeriği yalnızca açıkken var olur (RAM için).
     var popover: NSPopover?
+    /// Uygulama Kaldırıcı kendi penceresinde (geçici popover NSOpenPanel açılınca kapanıyordu).
+    var appsWindow: NSWindow?
     let panelModel = PanelModel()
     private let logWindow = LogWindowController()
     /// Simge üzerindeki renkli mod noktası (simgenin kendisi şablon/tek renk kalır).
@@ -412,6 +414,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         panelModel.countdownSeconds = CountdownSettings.seconds
         if panelModel.selectedTab != .tools { panelModel.selectedTab = PanelTab(currentMode) }
         panelModel.panelOpen = true
+        // Yeni yayın çıktıysa simge bir sonraki zamanlayıcıyı beklemeden kırmızı olsun.
+        if UpdatePolicy.shouldCheckOnPanelOpen(lastChecked: panelModel.updater.lastChecked), !panelModel.updater.busy {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.checkForUpdates(manual: false) }
+        }
         panelModel.fanMode = fans.preferredMode
         panelModel.fanHelperInstalled = FanController.helperInstalled
         panelModel.presetID = RemoteResolution.selectedPresetID
@@ -864,6 +870,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             } else {
                 keepAwake.disable(reason: source)
             }
+        case .apps(let app, let scan, let bundle, let name):
+            openAppsWindow()
+            if let p = app, let rec = AppInventory.record(PathGuard.normalize(p)) { planUninstall(rec) }
+            else if let b = bundle { planUninstall(AppUninstaller.ghost(bundleID: b, name: name ?? "")) }
+            if scan { scanUnusedApps() }
+        case .panel(let tab):
+            switch tab {
+            case "tools": panelModel.selectedTab = .tools
+            case "desktop": panelModel.selectedTab = .desktop
+            case "sleep": panelModel.selectedTab = .sleep
+            case "remote": panelModel.selectedTab = .remote
+            default: break
+            }
+            openPanel()
         case .monitors:
             controller.monitorSnapshot { [weak self] list in
                 Log.info("Monitörler (panel): " + list.map { "\($0.name) [\($0.port)] \($0.isActive ? "açık" : "kapalı") · istenen \($0.desiredEnabled ? "açık" : "kapalı")" }.joined(separator: " | "))
