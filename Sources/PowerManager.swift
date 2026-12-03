@@ -1,4 +1,7 @@
 import Foundation
+#if os(macOS)
+import IOKit.pwr_mgt
+#endif
 
 /// `pmset` ile güç profillerini uygular. Parolasız çalışması için install.sh,
 /// /etc/sudoers.d/workstation_toggle dosyasına `NOPASSWD: /usr/bin/pmset` kuralını ekler.
@@ -6,9 +9,14 @@ final class PowerManager {
     private static let sudo = "/usr/bin/sudo"
     private static let pmset = "/usr/bin/pmset"
 
-    /// Remote modunda uygulama süreci boyunca boşta uyku/ekran uykusunu engelleyen etkinlik
-    /// (pmset ayarlarına ek bir emniyet; yalnızca Foundation API'si).
+    /// Remote modunda uygulama süreci boyunca boşta uyku *ve ekran* uykusunu engelleyen etkinlik
+    /// (pmset displaysleep 0'a ek emniyet). Yalnızca `.idleSystemSleepDisabled` tutulursa
+    /// loginwindow oturum bitince ekranı yine uyutur (fiziksel monitörler kapalı olduğu için
+    /// eve dönen kullanıcı siyah ekran görür).
     private var remoteActivity: NSObjectProtocol?
+    #if os(macOS)
+    private var remoteAssertions: [IOPMAssertionID] = []
+    #endif
 
     /// Masaüstü: `sudo pmset -a sleep 0 displaysleep 15 lowpowermode 0`
     func applyDesktopProfile() {
@@ -67,9 +75,25 @@ final class PowerManager {
         #if os(macOS)
         guard remoteActivity == nil else { return }
         remoteActivity = ProcessInfo.processInfo.beginActivity(
-            options: [.idleSystemSleepDisabled, .suddenTerminationDisabled, .automaticTerminationDisabled],
+            options: [.idleSystemSleepDisabled, .idleDisplaySleepDisabled,
+                      .suddenTerminationDisabled, .automaticTerminationDisabled],
             reason: L("Workstation Remote modu: Mac mini uykuya geçmemeli"))
-        Log.info("Remote uyku engelleme etkinliği başlatıldı.")
+        #if os(macOS)
+        // loginwindow VNC kopunca "requesting display idle" der; PreventUserIdleDisplaySleep
+        // yetmez, NoDisplaySleepAssertion açık isteği de keser.
+        let reason = L("Workstation Remote modu: ekran uykuya geçmemeli") as CFString
+        for type in [kIOPMAssertionTypePreventUserIdleSystemSleep,
+                     kIOPMAssertionTypePreventUserIdleDisplaySleep,
+                     kIOPMAssertionTypeNoDisplaySleep] {
+            var id: IOPMAssertionID = 0
+            if IOPMAssertionCreateWithName(type as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn), reason, &id) == kIOReturnSuccess {
+                remoteAssertions.append(id)
+            } else {
+                Log.warn("Remote uyku onayı oluşturulamadı: \(type)")
+            }
+        }
+        #endif
+        Log.info("Remote uyku engelleme etkinliği başlatıldı (sistem + ekran).")
         #endif
     }
 
@@ -78,6 +102,10 @@ final class PowerManager {
         if let a = remoteActivity {
             ProcessInfo.processInfo.endActivity(a)
             remoteActivity = nil
+            #if os(macOS)
+            for id in remoteAssertions { IOPMAssertionRelease(id) }
+            remoteAssertions.removeAll()
+            #endif
             Log.info("Remote uyku engelleme etkinliği sonlandırıldı.")
         }
         #endif

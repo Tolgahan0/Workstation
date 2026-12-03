@@ -308,6 +308,7 @@ final class DisplayManager {
     /// Sanal ekran tanımının HiDPI ve özel çözünürlük listesi ayarlarını uygular.
     func configureVirtualScreen() {
         let list = Self.virtualResolutionList.joined(separator: ",")
+        // Liste her iki ölçeği de barındırsın; oturum ölçeği setVirtualResolution ile seçilir.
         cli(["set", "-name=\(Self.virtualScreenName)", "-virtualScreenHiDPI=on"])
         cli(["set", "-name=\(Self.virtualScreenName)", "-useResolutionList=on", "-resolutionList=\(list)"])
     }
@@ -352,14 +353,21 @@ final class DisplayManager {
     @discardableResult
     func setVirtualResolution() -> Bool {
         let res = Self.virtualResolution
+        let hi = RemoteResolution.useHiDPI
+        let scale = hi ? "HiDPI" : "1x"
+        let hz = RemoteResolution.refreshHz
         if currentVirtualResolution() == res {
-            Log.info("\(Self.virtualScreenName) zaten \(res) HiDPI.")
+            Log.info("\(Self.virtualScreenName) zaten \(res) \(scale).")
+            applyVirtualRefreshIfNeeded()
             return true
         }
         for attempt in 1...3 {
-            let r = cli(["set", "-name=\(Self.virtualScreenName)", "-resolution=\(res)", "-hiDPI=on"], timeout: 5, logFailure: false)
+            var args = ["set", "-name=\(Self.virtualScreenName)", "-resolution=\(res)", "-hiDPI=\(hi ? "on" : "off")"]
+            if let hz { args.append("-refreshRate=\(hz)Hz") }
+            let r = cli(args, timeout: 5, logFailure: false)
             if r.succeeded || pollUntil(timeout: 1.2, interval: 0.1, { currentVirtualResolution() == res }) {
-                Log.info("\(Self.virtualScreenName) çözünürlüğü \(res) HiDPI olarak ayarlandı (deneme \(attempt)).")
+                Log.info("\(Self.virtualScreenName) çözünürlüğü \(res) \(scale)\(hz.map { " \($0) Hz" } ?? "") olarak ayarlandı (deneme \(attempt)).")
+                applyVirtualRefreshIfNeeded()
                 return true
             }
             // Liste henüz güncellenmemiş ya da ekran yeni bağlanmış olabilir: yapılandırıp bekle.
@@ -368,6 +376,15 @@ final class DisplayManager {
         }
         Log.error("\(Self.virtualScreenName) çözünürlüğü \(res) yapılamadı (şu an: \(currentVirtualResolution() ?? "?")).")
         return false
+    }
+
+    /// Performans kipinde / ön ayarda istenen yenileme hızını uygulamayı dener (yoksa sessizce geçer).
+    func applyVirtualRefreshIfNeeded() {
+        guard let hz = RemoteResolution.refreshHz else { return }
+        let r = cli(["set", "-name=\(Self.virtualScreenName)", "-refreshRate=\(hz)Hz"], timeout: 5, logFailure: false)
+        if r.succeeded {
+            Log.info("\(Self.virtualScreenName) yenileme hızı \(hz) Hz.")
+        }
     }
 
     /// Remote sürerken istemcinin Ekran Paylaşımı alanına yeniden uydurma: yalnızca sanal ekranın çözünürlüğü
@@ -685,7 +702,7 @@ final class DisplayManager {
             return L("BetterDisplay CLI kapalı: BetterDisplay > Settings > Application > Integration > CLI erişimini açın")
         }
         if resolvedMethod == .betterDisplay { ensureDisconnectAllAllowed() }
-        Log.info("Remote sanal ekran çözünürlüğü: \(Self.virtualResolution) HiDPI")
+        Log.info("Remote sanal ekran çözünürlüğü: \(Self.virtualResolution) \(RemoteResolution.useHiDPI ? "HiDPI" : "1x")\(RemoteResolution.refreshHz.map { " \($0) Hz" } ?? "")")
         ensureVirtualScreen()
         // En-boy oranı DEĞİŞTİRİLMEZ: özel çözünürlük listesi açıkken modlar orandan bağımsızdır; oran değişimi
         // sanal ekranı yeniden oluşturuyordu (yeni displayID, ara 1920x1080 modu, Ekran Paylaşımı'nda kesinti).
@@ -747,7 +764,7 @@ final class DisplayManager {
         if currentVirtualResolution() != Self.virtualResolution { setVirtualResolution() }
         sw.lap("ana ekran + çözünürlük denetimi")
         if lit.isEmpty {
-            Log.info("Remote: yalnızca \(Self.virtualScreenName) açık (\(Self.virtualResolution) HiDPI).")
+            Log.info("Remote: yalnızca \(Self.virtualScreenName) açık (\(Self.virtualResolution) \(RemoteResolution.useHiDPI ? "HiDPI" : "1x")).")
             return nil
         }
         Log.error("Remote: şu monitörler kesilemedi: \(lit.map { $0.label }.joined(separator: ", "))")

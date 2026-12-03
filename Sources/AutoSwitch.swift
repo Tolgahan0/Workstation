@@ -95,20 +95,53 @@ struct AutoSwitchEngine {
 }
 
 /// Uzak oturum algılama: süreç listesi süreç içinde taranır (komut çalıştırılmaz).
-///  - Ekran Paylaşımı: `screensharingd` yalnızca bağlantı varken çalışır (launchd talep üzerine başlatır).
+///  - Ekran Paylaşımı: `screensharingd` bağlantı gelince başlar; izleyici kopunca ~15 sn daha
+///    yaşayabilir. Yalnızca süreç varsa "bağlı" saymak, kopuştan sonra yerel fare/klavye
+///    yedeklerini susturur. Kurulu bir TCP/UDP izleyici yoksa bağlı sayılmaz.
 ///  - SSH: `sshd-session` (macOS 15+) veya bağlantı başına başlatılan `sshd` süreçleri.
 enum RemoteSessionProbe {
-    static func classify(processNames: [String]) -> (screenSharing: Bool, ssh: Bool) {
+    /// `hasViewer`: soketler incelenabildiyse (true/false); nil ise yalnızca süreç adına bakılır.
+    static func classify(processNames: [String], hasViewer: Bool? = nil) -> (screenSharing: Bool, ssh: Bool) {
         var vnc = false, ssh = false
         for n in processNames {
             if n == "screensharingd" { vnc = true }
             if n == "sshd-session" || n == "sshd" { ssh = true }
         }
+        if let hasViewer { vnc = hasViewer }
         return (vnc, ssh)
     }
 
+    /// lsof satırında gerçek bir izleyici var mı? LISTEN / `*:5900` yetmez; ESTABLISHED veya `->` olmalı.
+    static func lsofIndicatesViewer(_ output: String) -> Bool {
+        for raw in output.split(whereSeparator: \.isNewline) {
+            let line = String(raw)
+            if line.hasPrefix("COMMAND") || line.isEmpty { continue }
+            let u = line.uppercased()
+            if u.contains("ESTABLISHED") { return true }
+            if u.contains("->") && (u.contains("TCP") || u.contains("UDP")) { return true }
+        }
+        return false
+    }
+
     static func current() -> (screenSharing: Bool, ssh: Bool) {
-        classify(processNames: processNames())
+        let names = processNames()
+        let running = names.contains("screensharingd")
+        var hasViewer: Bool? = nil
+        if running { hasViewer = inspectViewer() }
+        return classify(processNames: names, hasViewer: hasViewer)
+    }
+
+    /// screensharingd üzerinde kurulu bağlantı var mı? İnceleme başarısızsa nil (süreç adına düşülür).
+    static func inspectViewer() -> Bool? {
+        #if os(macOS)
+        let r = Shell.run("/usr/sbin/lsof", ["-nP", "-c", "screensharingd", "-a", "-i"], timeout: 2)
+        if r.succeeded { return lsofIndicatesViewer(r.stdout) }
+        // Bazı sistemlerde lsof izin yüzünden boş döner; o zaman süreç adına düş.
+        if r.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return nil }
+        return lsofIndicatesViewer(r.stdout)
+        #else
+        return nil
+        #endif
     }
 
     static func processNames() -> [String] {

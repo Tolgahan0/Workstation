@@ -22,6 +22,12 @@ enum L10n {
     }
 
     static let en: [String: String] = [
+        "Performans (1x, 60 Hz)": "Performance (1x, 60 Hz)",
+        "Daha akıcı (1x, 60 Hz)": "Smoother (1x, 60 Hz)",
+        "Ekran Paylaşımı için önerilir: piksel sayısı dörtte bire iner, görüntü daha akıcı olur.": "Recommended for Screen Sharing: the pixel count drops to a quarter, so the picture is smoother.",
+        "ekran uyanması (yerel girdi)": "screen wake (local input)",
+        "ekran yapılandırması": "display configuration",
+        "Workstation Remote modu: ekran uykuya geçmemeli": "Workstation Remote mode: the display must not sleep",
         "Uygulama Kaldırıcı": "App Uninstaller",
         "Önceki kaldırmadan kalan %@ öğe listelendi.": "Listed %@ items left over from the previous uninstall.",
         "Seç": "Choose",

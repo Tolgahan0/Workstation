@@ -75,6 +75,7 @@ final class PanelModel: ObservableObject {
 
     // Remote
     @Published var presetID: String = RemoteResolution.selectedPresetID
+    @Published var remotePerformance = RemoteResolution.performance
     @Published var bdInstalled: Bool = BetterDisplayInstaller.isInstalled
     @Published var installProgress: BetterDisplayInstaller.Progress = .idle
 
@@ -180,6 +181,7 @@ final class PanelModel: ObservableObject {
     var onFanMode: (FanMode) -> Void = { _ in }
 
     var onPresetSelected: (String) -> Void = { _ in }
+    var onRemotePerformance: (Bool) -> Void = { _ in }
 
     func selectPreset(_ id: String) {
         presetID = id
@@ -643,6 +645,17 @@ private struct PresetCard: View {
                 .labelsHidden()
                 .frame(width: 210)
             }
+            Toggle(isOn: Binding(get: { model.remotePerformance }, set: { model.onRemotePerformance($0) })) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L("Daha akıcı (1x, 60 Hz)")).font(.system(size: 11))
+                    Text(L("Ekran Paylaşımı için önerilir: piksel sayısı dörtte bire iner, görüntü daha akıcı olur."))
+                        .font(.system(size: 10))
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .toggleStyle(.switch)
+            .controlSize(.small)
             if model.presetID == "auto" {
                 Text(autoHint)
                     .font(.system(size: 10))

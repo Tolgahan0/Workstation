@@ -82,6 +82,10 @@ struct IdleResetRule {
     var armedAt: Date
     var viewerQuiet: TimeInterval = 20
     var mouseWindow: TimeInterval = 0.6
+    /// Bu kadar uzun boşta kaldıktan sonra gelen sıfırlama (ekran uyandırma tıklaması) fare
+    /// katmanına bırakılmaz: uyandırma hareketi çoğu zaman eşik altındadır ve ekranlar kapalıyken
+    /// NSEvent hiç ulaşmayabilir.
+    var longIdle: TimeInterval = 5
     private var lastIdle: Double?
     private var viewerSeenAt = Date.distantPast
     private var mouseSeenAt = Date.distantPast
@@ -97,8 +101,19 @@ struct IdleResetRule {
         if viewerActive { viewerSeenAt = now; return false }
         guard let prev = lastIdle, idle + 0.05 < prev, idle < 1.0 else { return false }
         guard now >= armedAt, now.timeIntervalSince(viewerSeenAt) > viewerQuiet else { return false }
-        guard abs(now.timeIntervalSince(mouseSeenAt)) > mouseWindow else { return false }
+        let longWake = prev >= longIdle
+        if !longWake, abs(now.timeIntervalSince(mouseSeenAt)) <= mouseWindow { return false }
         return true
+    }
+}
+
+/// Remote'tayken ekranın uyanması (NSWorkspace.screensDidWakeNotification) yerel çıkış tetikler mi?
+/// VNC bağlanınca da ekran uyanır; o yüzden izleyici yok ve HID boşta süresi yeni (az önce girdi) olmalı.
+enum RemoteWakePolicy {
+    static let maxIdleForLocalWake: TimeInterval = 2
+    static func shouldExitOnScreenWake(viewerActive: Bool, idleSeconds: Double,
+                                       maxIdle: TimeInterval = maxIdleForLocalWake) -> Bool {
+        !viewerActive && idleSeconds >= 0 && idleSeconds < maxIdle
     }
 }
 
@@ -234,6 +249,9 @@ final class LocalInputWatcher {
             var viewer = self.viewerActive
             if now.timeIntervalSince(self.viewerCheckedAt) > (idle < 1.0 ? 0.5 : 2) {
                 viewer = RemoteSessionProbe.current().screenSharing
+                if viewer != self.viewerActive {
+                    Log.info("Remote izleyici: \(self.viewerActive ? "bağlı" : "yok") → \(viewer ? "bağlı" : "yok")")
+                }
                 self.viewerActive = viewer
                 self.viewerCheckedAt = now
             }
@@ -257,7 +275,11 @@ final class LocalInputWatcher {
             let now = Date()
             self.idleRule.mouse(at: now)
             if now.timeIntervalSince(self.viewerCheckedAt) > 2 {
-                self.viewerActive = RemoteSessionProbe.current().screenSharing
+                let v = RemoteSessionProbe.current().screenSharing
+                if v != self.viewerActive {
+                    Log.info("Remote izleyici: \(self.viewerActive ? "bağlı" : "yok") → \(v ? "bağlı" : "yok")")
+                }
+                self.viewerActive = v
                 self.viewerCheckedAt = now
             }
             // Ekran Paylaşımı bağlıyken enjekte edilen olaylar buradan ayırt edilemeyebilir: yalnız HID katmanı sayar.

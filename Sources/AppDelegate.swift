@@ -282,13 +282,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         m.keyboardInputAccess = LocalInputWatcher.keyboardAccessGranted
         // Remote sürerken ön ayar değişirse sanal ekran hemen o boyuta uyar (oran değişmez → yeniden bağlanma yok).
         m.onPresetSelected = { [weak self] _ in
-            guard let self = self, self.currentMode == .remote, !self.isTransitioning, !self.countdownActive else { return }
-            let res = RemoteResolution.effective()
-            Log.info("Remote: ön ayar değişti → sanal ekran \(res)")
-            self.controller.refit(res) { [weak self] ok in
-                if !ok { Log.warn("Ön ayar uygulanamadı: \(res)") }
-                self?.updateUI()
-            }
+            self?.applyRemotePresentation("ön ayar")
+        }
+        m.remotePerformance = RemoteResolution.performance
+        m.onRemotePerformance = { [weak self] on in
+            RemoteResolution.performance = on
+            self?.panelModel.remotePerformance = on
+            self?.applyRemotePresentation("performans kipi")
         }
         m.onLocalInputSetting = { [weak self] on in
             guard let self = self else { return }
@@ -435,6 +435,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     /// Wake-on-LAN bilgisi: Remote sekmesi açılınca okunur, 5 dk önbelleklenir (boşta okuma yok).
     private var netInfoFetchedAt = Date.distantPast
+    /// Remote'tayken ön ayar veya performans kipi değişince sanal ekranı hemen uyar.
+    private func applyRemotePresentation(_ reason: String) {
+        guard currentMode == .remote, !isTransitioning, !countdownActive else { return }
+        let res = RemoteResolution.effective()
+        let scale = RemoteResolution.useHiDPI ? "HiDPI" : "1x"
+        Log.info("Remote: \(reason) değişti → sanal ekran \(res) \(scale)")
+        controller.refit(res) { [weak self] ok in
+            if !ok { Log.warn("Sanal ekran uygulanamadı: \(res)") }
+            self?.updateUI()
+        }
+    }
+
     private func refreshNetInfo() {
         guard Date().timeIntervalSince(netInfoFetchedAt) > 300 || panelModel.netInfo == nil else { return }
         netInfoFetchedAt = Date()
@@ -724,6 +736,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             }
         }
         Log.info("Ekran yapılandırması değişti (displayID \(display), bayraklar 0x\(String(flags.rawValue, radix: 16))) → 3,5 sn sonra denetlenecek")
+        rearmRemoteWatchersIfNeeded(reason: L("ekran yapılandırması"))
         scheduleReconcile(reason: L("ekran yapılandırması değişti (%@)", display), applyBrightness: added,
                           delays: [Self.callbackQuietPeriod + 0.5, 8])
     }
@@ -806,7 +819,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         case .sleep:
             guard !isTransitioning, Date().timeIntervalSince(sleepModeEnteredAt) > 5 else { return }
             setMode(.desktop, source: L("%@ uyanması", kind))
-        case .remote, .desktop:
+        case .remote:
+            let viewer = RemoteSessionProbe.current().screenSharing
+            let idle = ClientEnvironment.idleSeconds
+            if !isTransitioning, !countdownActive,
+               RemoteWakePolicy.shouldExitOnScreenWake(viewerActive: viewer, idleSeconds: idle) {
+                Log.info("Remote: ekran yerel girdiyle uyandı (izleyici yok, boşta \(String(format: "%.2f", idle)) sn) → Masaüstü")
+                requestMode(.desktop, source: L("ekran uyanması (yerel girdi)"))
+                return
+            }
+            rearmRemoteWatchersIfNeeded(reason: L("%@ uyanması", kind))
+            scheduleReconcile(reason: L("%@ uyanması", kind), applyBrightness: true)
+        case .desktop:
             scheduleReconcile(reason: L("%@ uyanması", kind), applyBrightness: true)
         }
     }

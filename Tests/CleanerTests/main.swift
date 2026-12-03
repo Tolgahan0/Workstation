@@ -510,9 +510,17 @@ do {
     _ = r.sample(idle: 50, at: t0.addingTimeInterval(30), viewerActive: false)
     check(r.sample(idle: 0.1, at: t0.addingTimeInterval(30.25), viewerActive: false), "izleyici yokken tuş → yerel")
     var r2 = IdleResetRule(armedAt: t0)
-    _ = r2.sample(idle: 50, at: t0.addingTimeInterval(30), viewerActive: false)
+    _ = r2.sample(idle: 2, at: t0.addingTimeInterval(30), viewerActive: false)
     r2.mouse(at: t0.addingTimeInterval(30.2))
-    check(!r2.sample(idle: 0.1, at: t0.addingTimeInterval(30.25), viewerActive: false), "fare kaynaklı sıfırlama fare katmanına kalır")
+    check(!r2.sample(idle: 0.1, at: t0.addingTimeInterval(30.25), viewerActive: false), "kısa boşta fare kaynaklı sıfırlama fare katmanına kalır")
+    var rLong = IdleResetRule(armedAt: t0)
+    _ = rLong.sample(idle: 80, at: t0.addingTimeInterval(30), viewerActive: false)
+    rLong.mouse(at: t0.addingTimeInterval(30.2))
+    check(rLong.sample(idle: 0.1, at: t0.addingTimeInterval(30.25), viewerActive: false), "uzun boşta sonra uyandırma tıklaması sayılır")
+    var rLongV = IdleResetRule(armedAt: t0)
+    _ = rLongV.sample(idle: 80, at: t0.addingTimeInterval(30), viewerActive: true)
+    rLongV.mouse(at: t0.addingTimeInterval(30.2))
+    check(!rLongV.sample(idle: 0.1, at: t0.addingTimeInterval(30.25), viewerActive: true), "izleyici varken uzun boşta uyandırma sayılmaz")
     var r3 = IdleResetRule(armedAt: t0)
     _ = r3.sample(idle: 50, at: t0.addingTimeInterval(30), viewerActive: true)
     check(!r3.sample(idle: 0.1, at: t0.addingTimeInterval(31), viewerActive: true), "Ekran Paylaşımı bağlıyken sayılmaz")
@@ -523,6 +531,50 @@ do {
     var r4 = IdleResetRule(armedAt: t0.addingTimeInterval(100))
     _ = r4.sample(idle: 9, at: t0.addingTimeInterval(50), viewerActive: false)
     check(!r4.sample(idle: 0.1, at: t0.addingTimeInterval(51), viewerActive: false), "bekleme süresinde sayılmaz")
+}
+
+
+// MARK: Remote ekran uyanması + izleyici tespiti + performans kipi
+do {
+    check(RemoteWakePolicy.shouldExitOnScreenWake(viewerActive: false, idleSeconds: 0.2), "izleyici yok, yeni girdi → çık")
+    check(!RemoteWakePolicy.shouldExitOnScreenWake(viewerActive: true, idleSeconds: 0.1), "VNC bağlıyken ekran uyanması çıkış değil")
+    check(!RemoteWakePolicy.shouldExitOnScreenWake(viewerActive: false, idleSeconds: 30), "eski boşta, girdi yok → çıkış değil")
+    check(!RemoteWakePolicy.shouldExitOnScreenWake(viewerActive: false, idleSeconds: 2.0), "eşik üstü boşta çıkış değil")
+    check(RemoteWakePolicy.shouldExitOnScreenWake(viewerActive: false, idleSeconds: 1.99), "eşik altı boşta çıkış")
+
+    let lingering = RemoteSessionProbe.classify(processNames: ["screensharingd", "Safari"], hasViewer: false)
+    check(!lingering.screenSharing, "screensharingd kalmış ama izleyici yok → bağlı sayılmaz")
+    let live = RemoteSessionProbe.classify(processNames: ["screensharingd"], hasViewer: true)
+    check(live.screenSharing, "kurulu izleyici var → bağlı")
+    let fallback = RemoteSessionProbe.classify(processNames: ["screensharingd"], hasViewer: nil)
+    check(fallback.screenSharing, "soket bakılamazsa süreç adı yeter")
+    check(!RemoteSessionProbe.classify(processNames: ["Safari"], hasViewer: nil).screenSharing, "süreç yoksa bağlı değil")
+    check(RemoteSessionProbe.classify(processNames: ["sshd-session"], hasViewer: false).ssh &&
+          !RemoteSessionProbe.classify(processNames: ["sshd-session"], hasViewer: false).screenSharing, "SSH ayrı sayılır")
+
+    let lsofLive = """
+COMMAND     PID USER   FD   TYPE  DEVICE SIZE/OFF NODE NAME
+screenshar 8439 ayaz    7u  IPv4 0xabc      0t0  TCP 100.98.61.110:5900->100.83.178.65:51234 (ESTABLISHED)
+"""
+    check(RemoteSessionProbe.lsofIndicatesViewer(lsofLive), "ESTABLISHED izleyici")
+    let lsofListen = """
+COMMAND     PID USER   FD   TYPE  DEVICE SIZE/OFF NODE NAME
+screenshar 8439 ayaz    4u  IPv4 0xabc      0t0  TCP *:5900 (LISTEN)
+"""
+    check(!RemoteSessionProbe.lsofIndicatesViewer(lsofListen), "yalnızca LISTEN izleyici değil")
+    let lsofUDP = """
+COMMAND     PID USER   FD   TYPE NAME
+screenshar 8439 ayaz   10u  IPv4 UDP 100.98.61.110:5900->100.83.178.65:443
+"""
+    check(RemoteSessionProbe.lsofIndicatesViewer(lsofUDP), "UDP -> izleyici (Yüksek Performans)")
+    check(!RemoteSessionProbe.lsofIndicatesViewer("COMMAND PID\n"), "başlık satırı izleyici değil")
+
+    check(RemotePreset.framebufferPixels(width: 1728, height: 1117, hiDPI: true) == 3456 * 2234, "16 inç HiDPI 7,7 MP")
+    check(RemotePreset.framebufferPixels(width: 1728, height: 1117, hiDPI: false) == 1728 * 1117, "aynı boyut 1x dörtte bir")
+    check(RemotePreset.framebufferPixels(width: 1280, height: 800, hiDPI: false) == 1_024_000, "Performans ön ayarı 1,0 MP")
+    check(RemotePreset.preset(id: "perf")?.hiDPI == false && RemotePreset.preset(id: "perf")?.refreshHz == 60, "Performans ön ayarı 1x 60 Hz")
+    check(RemotePreset.preset(id: "mbp16")?.hiDPI == true, "16 inç varsayılanı HiDPI")
+    check(RemotePreset.preset(id: "perf")?.resolution == "1280x800", "Performans çözünürlüğü")
 }
 
 

@@ -278,8 +278,17 @@ struct RemotePreset: Identifiable, Equatable {
     let title: String
     let width: Int
     let height: Int
+    var hiDPI: Bool = true
+    var refreshHz: Int? = nil
 
     var resolution: String { "\(width)x\(height)" }
+
+    /// HiDPI'de her nokta 2×2 piksel; 1728×1117 HiDPI = 7,7 MP, aynı boyut 1x = 1,9 MP.
+    static func framebufferPixels(width: Int, height: Int, hiDPI: Bool) -> Int {
+        let s = hiDPI ? 2 : 1
+        return width * s * height * s
+    }
+    var framebufferPixels: Int { Self.framebufferPixels(width: width, height: height, hiDPI: hiDPI) }
 
     /// Varsayılan "looks like" (HiDPI) çözünürlükleri (Apple Silicon modelleri).
     static let auto = RemotePreset(id: "auto", title: L("Otomatik"), width: 0, height: 0)
@@ -296,6 +305,8 @@ struct RemotePreset: Identifiable, Equatable {
         RemotePreset(id: "mbp16n", title: L("MacBook Pro 16\" · çentik altı"), width: 1728, height: 1080),
         RemotePreset(id: "mbp16w", title: L("MacBook Pro 16\" · pencere"), width: 1728, height: 1028),
         RemotePreset(id: "imac24", title: "iMac 24\"", width: 2240, height: 1260),
+        // 1x + 60 Hz: 1280×800 = 1,0 MP. Ekran Paylaşımı (yazılımsal VNC) için.
+        RemotePreset(id: "perf", title: L("Performans (1x, 60 Hz)"), width: 1280, height: 800, hiDPI: false, refreshHz: 60),
     ]
     /// İstemci boyutu bilinmiyorsa: 14" MacBook Pro'da tam ekran Ekran Paylaşımı'nın kullandığı alan (çentik altı).
     /// (1512x982 tüm ekranı sayar; tam ekranda görüntü çentiğin altına sığdırıldığı için yanlarda şerit kalıyordu.)
@@ -373,10 +384,29 @@ enum FitGrid {
 enum RemoteResolution {
     static let presetKey = "remotePreset"
     static let lastClientKey = "lastClientResolution"
+    static let performanceKey = "remotePerformance"
 
     static var selectedPresetID: String {
         get { UserDefaults.standard.string(forKey: presetKey) ?? "auto" }
         set { UserDefaults.standard.set(newValue, forKey: presetKey) }
+    }
+
+    /// Tüm ön ayarlarda 1x (HiDPI kapalı) ve 60 Hz. VNC yükünü yaklaşık 4 kat düşürür.
+    static var performance: Bool {
+        get { UserDefaults.standard.bool(forKey: performanceKey) }
+        set { UserDefaults.standard.set(newValue, forKey: performanceKey) }
+    }
+
+    static var selectedPreset: RemotePreset? { RemotePreset.preset(id: selectedPresetID) }
+
+    static var useHiDPI: Bool {
+        if performance { return false }
+        return selectedPreset?.hiDPI ?? true
+    }
+
+    static var refreshHz: Int? {
+        if performance { return 60 }
+        return selectedPreset?.refreshHz
     }
 
     /// İstemciden (workstation-connect / URL ?res=) gelen son çözünürlük.

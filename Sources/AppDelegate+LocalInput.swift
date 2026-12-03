@@ -43,4 +43,13 @@ extension AppDelegate {
         remoteDiagItem?.cancel()
         remoteDiagItem = nil
     }
+
+    /// Uyanma / ekran değişiminde izleyici durmuşsa yeniden kur (20 sn beklemeyi sıfırlamaz:
+    /// zaten çalışıyorsa dokunulmaz).
+    func rearmRemoteWatchersIfNeeded(reason: String) {
+        guard currentMode == .remote, LocalInputPolicy.enabled else { return }
+        guard !localInput.isRunning else { return }
+        Log.info("Yerel giriş izleyici yeniden kuruldu (\(reason))")
+        startRemoteWatchers()
+    }
 }
