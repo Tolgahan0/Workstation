@@ -578,6 +578,25 @@ screenshar 8439 ayaz   10u  IPv4 UDP 100.98.61.110:5900->100.83.178.65:443
 }
 
 
+// MARK: Ekran Paylaşımı Yüksek Performans bağlantı adresi
+do {
+    let u = ScreenSharingLink.highPerformanceURL(host: "studio.tail9cb433.ts.net", user: "ayaz")
+    check(u == "vnc://ayaz@studio.tail9cb433.ts.net?quality=high&numVirtualDisplays=1", "HP URL: quality=high ve 1 sanal ekran")
+    check(ScreenSharingLink.highPerformanceURL(host: "studio.local") == "vnc://studio.local?quality=high&numVirtualDisplays=1", "HP URL kullanıcısız")
+    check(ScreenSharingLink.url(host: "studio.local", quality: "adaptive", virtualDisplays: 0).contains("numVirtualDisplays=0"), "0 = Standart")
+    check(ScreenSharingLink.highPerformanceURL(host: "studio.local", displays: 2).hasSuffix("numVirtualDisplays=2"), "2 sanal ekran")
+    check(!ScreenSharingLink.highPerformanceURL(host: "studio.local", displays: 0).contains("numVirtualDisplays=0"), "HP en az 1 ekran")
+    let plist = ScreenSharingLink.vnclocPlist(url: u)
+    check(plist.contains("<key>URL</key>") && plist.contains("quality=high&amp;numVirtualDisplays=1"), "vncloc XML, & kaçışlı")
+    check(!plist.lowercased().contains("password"), "vncloc parola yazmaz")
+    check(RemoteHPPolicy.shouldReleaseWorkstationVirtual(hpDisplayPresent: true), "HP varken kendi sanal ekran kapanır")
+    check(!RemoteHPPolicy.shouldReleaseWorkstationVirtual(hpDisplayPresent: false), "HP yokken kapatılmaz")
+    check(RemoteHPPolicy.shouldRestoreWorkstationVirtual(hpDisplayPresent: false, modeIsRemote: true), "HP bitince Remote'ta geri bağlanır")
+    check(!RemoteHPPolicy.shouldRestoreWorkstationVirtual(hpDisplayPresent: true, modeIsRemote: true), "HP sürerken geri bağlanmaz")
+    check(!RemoteHPPolicy.shouldRestoreWorkstationVirtual(hpDisplayPresent: false, modeIsRemote: false), "Masaüstü'nde sanal ekran geri bağlanmaz")
+}
+
+
 // MARK: Uzun süredir açılmayan .txt
 do {
     let h = tmp + "/home-txt"

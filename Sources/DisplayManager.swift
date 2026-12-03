@@ -394,8 +394,23 @@ final class DisplayManager {
     /// Oturum bitince ekran kaybolur, macOS ana ekranı kendiliğinden MacBook14Virtual'a döndürür.
     @discardableResult
     func adoptScreenSharingDisplay() -> String? {
-        let soft = monitors.activeSoftwareDisplays(excludedIDs: betterDisplayNonPhysicalIDs(), excludedNames: excludedNames)
-        guard soft.count == 1, let target = soft.first, let ok = physical.makeMain(target.id) else { return nil }
+        let soft = screenSharingVirtualDisplays()
+        guard let target = soft.first else {
+            // Oturum bitti: Remote sürüyorsa Standart bağlantı için kendi sanal ekranımızı geri bağla.
+            if !isVirtualActive(), isBetterDisplayRunning() {
+                setVirtualConnected(true)
+                if waitForVirtualConnected(timeout: 3) {
+                    Log.info("Remote: Ekran Paylaşımı sanal ekranı yok; \(Self.virtualScreenName) yeniden bağlandı.")
+                }
+            }
+            return nil
+        }
+        // İki sanal ekran birden (BetterDisplay + Yüksek Performans) Dinamik Çözünürlüğü kapatır.
+        if isVirtualActive() {
+            setVirtualConnected(false)
+            Log.info("Remote: Yüksek Performans sanal ekranı var → \(Self.virtualScreenName) kapatıldı (Dinamik Çözünürlük için tek ekran).")
+        }
+        let ok = physical.makeMain(target.id) ?? false
         Log.info("Remote: Ekran Paylaşımı sanal ekranı (\(target.label)) ana ekran yapıldı → \(ok ? "tamam" : "hata")")
         return target.label
     }
@@ -650,6 +665,14 @@ final class DisplayManager {
         return r.succeeded && r.stdout.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "on"
     }
 
+    /// Ekran Paylaşımı Yüksek Performans (veya Sidecar/AirPlay) sanal ekranı bağlı mı?
+    /// BetterDisplay'in MacBook14Virtual'ı hariç tutulur.
+    func screenSharingVirtualDisplays() -> [PhysicalDisplayRecord] {
+        monitors.activeSoftwareDisplays(excludedIDs: betterDisplayNonPhysicalIDs(), excludedNames: excludedNames)
+    }
+
+    var hasScreenSharingVirtualDisplay: Bool { !screenSharingVirtualDisplays().isEmpty }
+
     // MARK: - Monitör paneli
 
     func monitorSnapshot() -> [MonitorSnapshot] {
@@ -663,15 +686,23 @@ final class DisplayManager {
         configureBackend()
         guard usesNativePhysicalControl else {
             // Yedek yol (BetterDisplay connected): yalnızca Remote koruması.
-            if mode == .remote, anyPhysicalConnected(), isVirtualActive() { setPhysicalConnected(false) }
+            if mode == .remote, anyPhysicalConnected(), (isVirtualActive() || hasScreenSharingVirtualDisplay) { setPhysicalConnected(false) }
             return []
         }
         var virtualActive = false
         if mode == .remote {
-            virtualActive = isVirtualActive()
-            if !virtualActive && isBetterDisplayRunning() {
-                setVirtualConnected(true)
-                virtualActive = waitForVirtualConnected(timeout: 3)
+            if hasScreenSharingVirtualDisplay {
+                if isVirtualActive() {
+                    setVirtualConnected(false)
+                    Log.info("Uzlaştırma: Yüksek Performans ekranı varken \(Self.virtualScreenName) kapatıldı.")
+                }
+                virtualActive = true
+            } else {
+                virtualActive = isVirtualActive()
+                if !virtualActive && isBetterDisplayRunning() {
+                    setVirtualConnected(true)
+                    virtualActive = waitForVirtualConnected(timeout: 3)
+                }
             }
         }
         return monitors.reconcile(mode: mode, virtualActive: virtualActive, applyBrightness: applyBrightness,

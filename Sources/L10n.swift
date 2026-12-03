@@ -23,6 +23,7 @@ enum L10n {
 
     static let en: [String: String] = [
         "Performans (1x, 60 Hz)": "Performance (1x, 60 Hz)",
+        "Tam ekran için MacBook'ta Yüksek Performans + Dinamik Çözünürlük kullan (kurulum komutu README'de). 14 inç: çentik altı 1512×945, tüm panel 1512×982.": "For a true full screen on the MacBook, use High Performance + Dynamic Resolution (setup command is in the README). 14-inch: 1512×945 below the notch, 1512×982 for the whole panel.",
         "Daha akıcı (1x, 60 Hz)": "Smoother (1x, 60 Hz)",
         "Ekran Paylaşımı için önerilir: piksel sayısı dörtte bire iner, görüntü daha akıcı olur.": "Recommended for Screen Sharing: the pixel count drops to a quarter, so the picture is smoother.",
         "ekran uyanması (yerel girdi)": "screen wake (local input)",

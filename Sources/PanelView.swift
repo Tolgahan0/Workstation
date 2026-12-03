@@ -656,6 +656,10 @@ private struct PresetCard: View {
             }
             .toggleStyle(.switch)
             .controlSize(.small)
+            Text(L("Tam ekran için MacBook'ta Yüksek Performans + Dinamik Çözünürlük kullan (kurulum komutu README'de). 14 inç: çentik altı 1512×945, tüm panel 1512×982."))
+                .font(.system(size: 10))
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             if model.presetID == "auto" {
                 Text(autoHint)
                     .font(.system(size: 10))

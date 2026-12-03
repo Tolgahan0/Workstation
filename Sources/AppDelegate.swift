@@ -727,11 +727,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             return
         }
         let added = flags.contains(.addFlag) || flags.contains(.enabledFlag)
-        if added, currentMode == .remote {
-            // Yüksek Performans Ekran Paylaşımı kendi sanal ekranını ekler: ana ekran yap (yalnızca biri bağlıyken).
+        if currentMode == .remote {
+            // Yüksek Performans kendi sanal ekranını ekler: BetterDisplay ekranını kapat, HP'yi ana yap.
+            // Oturum bitince (ekran kalkınca) kendi sanal ekranımız geri bağlanır.
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
-                guard let self = self, self.currentMode == .remote, !self.isTransitioning,
-                      RemoteSessionProbe.current().screenSharing else { return }
+                guard let self = self, self.currentMode == .remote, !self.isTransitioning else { return }
                 self.controller.adoptScreenSharingDisplay()
             }
         }
