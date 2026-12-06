@@ -569,6 +569,33 @@ screenshar 8439 ayaz   10u  IPv4 UDP 100.98.61.110:5900->100.83.178.65:443
     check(RemoteSessionProbe.lsofIndicatesViewer(lsofUDP), "UDP -> izleyici (Yüksek Performans)")
     check(!RemoteSessionProbe.lsofIndicatesViewer("COMMAND PID\n"), "başlık satırı izleyici değil")
 
+    // 1.9.15: root'a ait screensharingd kullanıcıya görünmez (süreç adı yok, lsof boş) → Remote'ta uzak girdi "yerel klavye" sanılıyordu.
+    let nettopLive = """
+time,,interface,state,bytes_in,bytes_out,rx_dupe,rx_ooo,re-tx,rtt_avg,rcvsize,tx_win,tc_class,tc_mgt,cc_algo,P,C,R,W,arch,
+22:24:09.438653,tcp4 *:5900<->*:*,,Listen,,,,,,,,,,-,cubic,-,-,-,-,so,
+22:24:09.446631,tcp4 100.98.61.110:5900<->100.83.178.65:52257,utun6,Established,325342,585734294,550,0,2886504,52.72 ms,131072,1176128,RV,-,cubic,-,-,-,-,so,
+"""
+    check(RemoteSessionProbe.nettopIndicatesViewer(nettopLive), "nettop: kurulu 5900 bağlantısı → izleyici")
+    check(!RemoteSessionProbe.nettopIndicatesViewer("""
+22:24:09.438653,tcp4 *:5900<->*:*,,Listen,,,,,,,,,,-,cubic,-,-,-,-,so,
+22:24:09.438507,tcp6 *.5900<->*.*,,Listen,,,,,,,,,,-,cubic,-,-,-,-,so,
+"""), "nettop: yalnızca LISTEN izleyici değil")
+    check(!RemoteSessionProbe.nettopIndicatesViewer("22:24:09.4,tcp4 192.168.1.34:49372<->140.82.121.6:443,en0,Established,1,2,0,0,0,5 ms,1,1,RV,-,cubic,-,-,-,-,so,"),
+          "nettop: başka kurulu bağlantı izleyici değil")
+    check(!RemoteSessionProbe.nettopIndicatesViewer("22:24:09.4,tcp4 192.168.1.34:49372<->100.1.1.1:5900,en0,Established,1,2,0,0,0,5 ms,1,1,RV,-,cubic,-,-,-,-,so,"),
+          "nettop: yerel kapı 5900 değil (biz istemciyiz) → izleyici değil")
+    check(RemoteSessionProbe.nettopIndicatesViewer("22:24:09.4,tcp6 fe80::1%utun6.5900<->fe80::2%utun6.52000,utun6,Established,1,2,0,0,0,5 ms,1,1,RV,-,cubic,-,-,-,-,so,"),
+          "nettop: IPv6 kurulu 5900")
+    check(RemoteSessionProbe.netstatIndicatesViewer("tcp4       0      0  100.98.61.110.5900     100.83.178.65.52257    ESTABLISHED"), "netstat: kurulu 5900")
+    check(!RemoteSessionProbe.netstatIndicatesViewer("tcp4       0      0  *.5900                 *.*                    LISTEN"), "netstat: LISTEN değil")
+    check(RemoteSessionProbe.netstatIndicatesViewer("udp4       0      0  100.98.61.110.5901     100.83.178.65.50000"), "netstat: bağlı UDP 5901 (Yüksek Performans)")
+    check(RemoteSessionProbe.classify(processNames: ["Safari"], hasViewer: true).screenSharing, "süreç adı görünmese de kurulu izleyici → bağlı")
+    // Uzak girdi boşta sayacını sıfırlar ama izleyici bağlıyken yerel çıkış sayılmaz.
+    var rule = IdleResetRule(armedAt: Date(timeIntervalSince1970: 100))
+    check(!rule.sample(idle: 3, at: Date(timeIntervalSince1970: 130), viewerActive: true), "izleyici var: ilk örnek")
+    check(!rule.sample(idle: 0.1, at: Date(timeIntervalSince1970: 131), viewerActive: true), "izleyici varken uzak girdi (sayaç sıfırlandı) Remote'tan çıkarmaz")
+    check(!rule.sample(idle: 0.1, at: Date(timeIntervalSince1970: 140), viewerActive: false), "izleyici az önce görüldü → 20 sn bekleme")
+
     check(RemotePreset.framebufferPixels(width: 1728, height: 1117, hiDPI: true) == 3456 * 2234, "16 inç HiDPI 7,7 MP")
     check(RemotePreset.framebufferPixels(width: 1728, height: 1117, hiDPI: false) == 1728 * 1117, "aynı boyut 1x dörtte bir")
     check(RemotePreset.framebufferPixels(width: 1280, height: 800, hiDPI: false) == 1_024_000, "Performans ön ayarı 1,0 MP")

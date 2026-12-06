@@ -123,22 +123,61 @@ enum RemoteSessionProbe {
         return false
     }
 
+    /// `netstat -an` çıktısında Ekran Paylaşımı izleyicisi var mı? (TCP 5900 kurulu bağlantı ya da bağlı UDP 5900–5902.)
+    /// screensharingd root'a ait: kullanıcı olarak ne süreç adı (proc_name) ne de lsof görür, ama netstat tüm soketleri gösterir.
+    static func netstatIndicatesViewer(_ output: String, ports: ClosedRange<Int> = 5900...5902) -> Bool {
+        for raw in output.split(whereSeparator: \.isNewline) {
+            let f = raw.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
+            guard f.count >= 5 else { continue }
+            let proto = f[0].lowercased()
+            let local = f[3], foreign = f[4]
+            guard let lp = local.split(separator: ".").last.flatMap({ Int($0) }), ports.contains(lp) else { continue }
+            if proto.hasPrefix("tcp") {
+                if lp == 5900, f.count >= 6, f[5] == "ESTABLISHED" { return true }
+            } else if proto.hasPrefix("udp") {
+                if foreign != "*.*" { return true }
+            }
+        }
+        return false
+    }
+
+    /// `nettop -x -L 1 -m tcp -n` çıktısında kurulu izleyici var mı? Satır: `22:24:09.4,tcp4 100.98.61.110:5900<->100.83.178.65:52257,utun6,Established,...`.
+    /// Bu makinede uygulama bağlamından netstat internet soketlerini göstermiyor, nettop gösteriyor (root'a ait screensharingd dahil).
+    static func nettopIndicatesViewer(_ output: String, port: Int = 5900) -> Bool {
+        for raw in output.split(whereSeparator: \.isNewline) {
+            let cols = raw.split(separator: ",", omittingEmptySubsequences: false)
+            guard cols.count > 3 else { continue }
+            let conn = cols[1]
+            guard conn.hasPrefix("tcp"), let arrow = conn.range(of: "<->") else { continue }
+            guard cols[3].lowercased() == "established" else { continue }
+            let local = conn[conn.index(after: conn.firstIndex(of: " ") ?? conn.startIndex)..<arrow.lowerBound]
+            let digits = local.reversed().prefix { $0.isNumber }.reversed()
+            if Int(String(digits)) == port { return true }
+        }
+        return false
+    }
+
     static func current() -> (screenSharing: Bool, ssh: Bool) {
         let names = processNames()
-        let running = names.contains("screensharingd")
-        var hasViewer: Bool? = nil
-        if running { hasViewer = inspectViewer() }
+        // screensharingd (root) süreç listesinde görünmez; kuruluş soketlerine bakmak tek güvenilir yol.
+        var hasViewer: Bool? = inspectViewer()
+        if hasViewer == nil, !names.contains("screensharingd") { hasViewer = false }
         return classify(processNames: names, hasViewer: hasViewer)
     }
 
-    /// screensharingd üzerinde kurulu bağlantı var mı? İnceleme başarısızsa nil (süreç adına düşülür).
+    /// Kurulu izleyici var mı? nettop (izin gerekmez), olmazsa netstat / lsof. Hiçbiri yanıt vermezse nil.
     static func inspectViewer() -> Bool? {
         #if os(macOS)
-        let r = Shell.run("/usr/sbin/lsof", ["-nP", "-c", "screensharingd", "-a", "-i"], timeout: 2)
-        if r.succeeded { return lsofIndicatesViewer(r.stdout) }
-        // Bazı sistemlerde lsof izin yüzünden boş döner; o zaman süreç adına düş.
-        if r.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return nil }
-        return lsofIndicatesViewer(r.stdout)
+        // nettop (≈25 ms) yetkili kaynak: yanıt verdiyse (başlık satırı var) olumsuz da kesindir.
+        let nt = Shell.run("/usr/bin/nettop", ["-x", "-L", "1", "-m", "tcp", "-n"], timeout: 2)
+        if nt.succeeded, nt.stdout.contains("interface,state") { return nettopIndicatesViewer(nt.stdout) }
+        // Yedekler (nettop çalışmazsa): yalnız olumlu kanıt sayılır; hiçbiri görmezse nil (süreç adına düşülür).
+        // netstat: bazı bağlamlarda internet soketlerini hiç göstermez (boş = "yok" demek değil); yalnız olumlu kanıt sayılır.
+        let ns = Shell.run("/usr/sbin/netstat", ["-an"], timeout: 2)
+        if ns.succeeded, netstatIndicatesViewer(ns.stdout) { return true }
+        let l = Shell.run("/usr/sbin/lsof", ["-nP", "-c", "screensharingd", "-a", "-i"], timeout: 2)
+        if l.succeeded, lsofIndicatesViewer(l.stdout) { return true }
+        return nil
         #else
         return nil
         #endif
