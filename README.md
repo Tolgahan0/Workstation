@@ -173,6 +173,7 @@ Tools › **Uygulamalar** kartı ayrı bir **Uygulama Kaldırıcı** penceresi a
 | Otomatik temizlik | `workstation://clean/auto` | `workstation clean --auto` |
 | Seçilenleri temizle | — | `workstation clean --yes` |
 | Durum / günlük | — | `workstation status` · `workstation log` |
+| Bağlantı durumu | `workstation://` yok | `workstation connection` (ya da `workstation status -v`): Ekran Paylaşımı izleyicisi, Tailscale düğüm adı, süre, yol (doğrudan / röle) ve gecikme |
 
 ### Kestirmeler (Shortcuts)
 Kestirmeler › yeni kestirme › **URL'yi Aç** → yukarıdaki adreslerden biri. Siri ile de çalışır ("Hey Siri, Remote").
@@ -262,7 +263,7 @@ Tests/run-tests.sh                 # çekirdek testleri (macOS ya da Linux)
 - **Yeni sürüm yayınlamak:** `VERSION`'ı artır, `scripts/version.sh sync` çalıştır, commit'le, sonra
 
   ```bash
-  git tag v1.9.15 && git push origin v1.9.15
+  git tag v1.9.16 && git push origin v1.9.16
   ```
 
   GitHub Actions ([`release.yml`](.github/workflows/release.yml)) testleri çalıştırır, evrensel derler ve sürüme `Workstation-<sürüm>.dmg`, `.zip`, `SHA256SUMS.txt` ve `latest.json` ekler. Sürüm adında `-` varsa (ör. `v1.9.0-beta.1`) beta olarak yayınlanır.
@@ -294,3 +295,7 @@ türetilmiş sürümler de aynı lisansla, kaynak koduyla birlikte dağıtılmal
 ### English summary
 
 **Workstation** is a macOS menu bar app for a Mac mini that switches between **Desktop**, **Sleep** and **Remote** modes in one click. Remote turns off the physical monitors and creates a HiDPI virtual display sized to the connecting MacBook. It also includes fan control, a **safe developer disk cleaner** and an **auto-updater** that works through GitHub Releases. The cleaner re-checks open files, running processes, git-tracked files and project activity right before each delete, and moves items to the Trash by default. The updater verifies SHA-256, bundle id and code signature before it swaps the app. Website: https://tolgahan0.github.io/Workstation/. Install from the DMG ([download the latest Workstation.dmg](https://github.com/Tolgahan0/Workstation/releases/latest/download/Workstation.dmg)): drag Workstation to Applications, right-click › Open, then run `Kurulum.command` once for fan control, password-less mode switching and the CLI, or run `./install.sh` from source (Command Line Tools only). Publish a release by pushing a `v*` tag. The UI, menu, notifications and CLI are English unless the first preferred macOS language is Turkish. The `site/` folder is a static site that deploys to Vercel with Root Directory `site` and no build step. Licensed under GPL-3.0.
+
+## Bağlantı kartı (1.9.16)
+
+Panelde (Remote sekmesi; Masaüstü sekmesinde yalnızca biri bağlıyken) **Bağlantı** kartı: Ekran Paylaşımı izleyicisi bağlı mı, adresi ve Tailscale düğüm adı (ör. `ayaz` = MacBook), süre, ağ yolu (doğrudan / Tailscale rölesi) ve gecikme. Röleyse Yüksek Performans için uyarı ve ev ağı önerisi çıkar. Biri bağlıyken menü çubuğu simgesinin sağ üstünde turkuaz bir nokta yanar (kırmızı güncelleme rengiyle çakışmaz; ayrı katmandır, üzerine gelince ipucu). Okuma root gerektirmez: kurulu 5900 bağlantısı `nettop` ile, Tailscale bilgisi `tailscale status --json` ve `tailscale ping` ile alınır (Tailscale yoksa yol/gecikme gösterilmez). Panel açıkken 5 sn'de, kapalıyken 20 sn'de bir tek `nettop` çalışır.

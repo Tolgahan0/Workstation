@@ -188,6 +188,9 @@ enum IconRenderer {
     /// Güncelleme varken menü çubuğu simgesinin rengi (açık ve koyu menü çubuğunda okunur).
     static let updateTint = NSColor.systemRed
 
+    /// Ekran Paylaşımı izleyicisi bağlıyken sağ üstteki nokta (mod noktalarından ve kırmızı güncelleme renginden ayrı).
+    static let viewerColor = NSColor(srgbRed: 0.10, green: 0.80, blue: 0.95, alpha: 1)
+
     /// Mod rozeti rengi: Masaüstü yok · Uyku mavi · Remote yeşil · geçiş sarı.
     static func badgeColor(mode: WorkMode, busy: Bool) -> NSColor? {
         if busy { return NSColor.systemYellow }

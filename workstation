@@ -2,7 +2,7 @@
 # Workstation yardımcı komutu (Mac mini / sunucu tarafı).
 # Kullanım (yerelde veya SSH ile):
 #   workstation remote [WxH | mba13 | mba15 | mbp14 | mbp14n | mbp16 | mbp16n | imac24]
-#   workstation sleep | desktop | status | log | rescue
+#   workstation sleep | desktop | status [-v] | connection | log | rescue
 #   workstation profile <ad> | fan auto|half|max | keepawake on|off|1h|3h|90m|status
 #   workstation clean [--dry-run | --yes | --auto] [--verbose]   (geliştirici disk temizleyici)
 #   workstation netinfo        (Wake-on-LAN için MAC / IP / yayın adresi; workstation-connect --setup kullanır)
@@ -30,7 +30,8 @@ usage() {
   t "  sleep   → monitörler ekran uykusunda (bağlantı kesilmez), düşük güç, sistem uykusuna izin" "  sleep   → monitors in display sleep (not disconnected), low power, system sleep allowed"
   t "  desktop → fiziksel monitörler açık, sanal ekran kapalı, normal güç" "  desktop → physical monitors on, virtual screen off, normal power"
   t "  fit     → Remote sürerken sanal ekranı WxH yap (istemci uygulaması pencere/tam ekran değişince çağırır)" "  fit     → while in Remote, set the virtual screen to WxH (the client app calls this when the window/fullscreen changes)"
-  t "  status  → geçerli mod" "  status  → current mode"
+  t "  status  → geçerli mod (status -v: bağlantı durumunu da yazar)" "  status  → current mode (status -v: also prints the connection state)"
+  t "  connection → Ekran Paylaşımı izleyicisi: kim, ne kadardır, ağ yolu (doğrudan / röle) ve gecikme" "  connection → Screen Sharing viewer: who, for how long, network path (direct / relay) and latency"
   t "  rescue  → hiç monitör görüntü vermiyorsa hepsini geri açar (uzaktan kurtarma)" "  rescue  → turns every monitor back on if none shows a picture (remote recovery)"
   t "  log     → son 40 günlük satırı" "  log     → last 40 log lines"
   t "  version → uygulama, komut ve fan yardımcısı sürümleri" "  version → app, command and fan helper versions"
@@ -156,6 +157,14 @@ case "${1:-}" in
     ;;
   status)
     /usr/bin/defaults read "$BUNDLE_ID" currentMode 2>/dev/null || echo "desktop"
+    # -v / --verbose: modun altına bağlantı durumunu da yazar (ilk satır her zaman yalnızca mod; betikler bozulmaz).
+    if [[ "${2:-}" == "-v" || "${2:-}" == "--verbose" ]]; then
+      [[ -x "$APP/Contents/MacOS/Workstation" ]] && "$APP/Contents/MacOS/Workstation" --connection
+    fi
+    ;;
+  connection|connections)
+    [[ -x "$APP/Contents/MacOS/Workstation" ]] || { t "Uygulama bulunamadı: $APP" "App not found: $APP" >&2; exit 1; }
+    exec "$APP/Contents/MacOS/Workstation" --connection
     ;;
   netinfo)
     # Wake-on-LAN için GERÇEK donanım MAC'i gerekir. Sanal / gizlilik adresleri (00:00…, 02:…, yerel yönetimli)

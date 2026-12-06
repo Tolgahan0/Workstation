@@ -26,6 +26,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let logWindow = LogWindowController()
     /// Simge üzerindeki renkli mod noktası (simgenin kendisi şablon/tek renk kalır).
     private var badgeView: StatusBadgeView?
+    /// Ekran Paylaşımı izleyicisi bağlıyken sağ üstte turkuaz nokta (güncelleme kırmızısıyla çakışmaz: ayrı katman).
+    private var viewerBadgeView: StatusBadgeView?
+    /// Bağlantı kartı (bkz. AppDelegate+Connection).
+    let connectionCollector = ConnectionCollector()
+    let connectionQueue = DispatchQueue(label: "com.tolgahanayaz.workstationmode.connection", qos: .utility)
+    var connectionTimer: Timer?
+    var connectionPolling = false
     /// Yeni sürüm varken simgenin tamamı kırmızı (şablon değil); güncellenince normale döner.
     private(set) var updateIconRed = false
 
@@ -126,6 +133,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         wireCleaner()
         wireApps()
         wireUpdater()
+        startConnectionMonitor()
         wireResources()
         startRoles()
         registerObservers()
@@ -220,6 +228,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             badge.color = nil
             button.addSubview(badge)
             badgeView = badge
+            // İzleyici noktası: sağ üst köşe (mod noktasının karşısı).
+            let topY: CGFloat = button.isFlipped ? 1.5 : barHeight - dot - 1.5
+            let vb = StatusBadgeView(frame: NSRect(x: ceil(image.size.width) + 4 - dot - 0.5, y: topY, width: dot, height: dot))
+            vb.color = nil
+            button.addSubview(vb)
+            viewerBadgeView = vb
         }
     }
 
@@ -375,6 +389,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
     }
 
+    /// İzleyici bağlı → sağ üstte turkuaz nokta + ipucu; değilse gizli.
+    func setViewerIndicator(connected: Bool, tooltip: String?) {
+        viewerBadgeView?.color = connected ? IconRenderer.viewerColor : nil
+        statusItem?.button?.toolTip = connected ? tooltip : nil
+    }
+
     /// Güncelleme var → kırmızı simge; yok → normal şablon simge.
     func setUpdateIcon(_ red: Bool) {
         guard red != updateIconRed, let button = statusItem?.button else { return }
@@ -414,6 +434,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         panelModel.countdownSeconds = CountdownSettings.seconds
         if panelModel.selectedTab != .tools { panelModel.selectedTab = PanelTab(currentMode) }
         panelModel.panelOpen = true
+        connectionPollNow()
         // Yeni yayın çıktıysa simge bir sonraki zamanlayıcıyı beklemeden kırmızı olsun.
         if UpdatePolicy.shouldCheckOnPanelOpen(lastChecked: panelModel.updater.lastChecked), !panelModel.updater.busy {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.checkForUpdates(manual: false) }
@@ -470,6 +491,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         stopMemoryUpdates()
         stopFanPolling()
         panelModel.panelOpen = false
+        scheduleConnectionPoll(after: ConnectionPolicy.backgroundInterval)
         popover?.contentViewController = nil
         popover?.delegate = nil
         popover = nil

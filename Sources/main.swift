@@ -47,6 +47,7 @@ func printUsage() {
           Workstation --mode sleep                 Sleep / Night
           Workstation --mode desktop               Desktop
           Workstation --status                     Prints the current mode
+          Workstation --connection                 Screen Sharing viewer: who, how long, network path and latency
           Workstation --rescue                     Turns every monitor back on if none is showing a picture
           Workstation --clean [--dry-run]          Disk cleaner: only scans and lists
           Workstation --clean --yes                Cleans the selected categories (each item is re-checked before deletion)
@@ -65,6 +66,7 @@ func printUsage() {
       Workstation --mode sleep                 Uyku / Gece
       Workstation --mode desktop               Masaüstü
       Workstation --status                     Geçerli modu yazdırır
+      Workstation --connection                 Ekran Paylaşımı izleyicisi: kim, ne kadardır, ağ yolu ve gecikme
       Workstation --rescue                     Hiç monitör görüntü vermiyorsa hepsini geri açar
       Workstation --clean [--dry-run]          Disk temizleyici: yalnızca tarar ve listeler
       Workstation --clean --yes                Seçili kategorileri temizler (her öğe silmeden önce yeniden denetlenir)
@@ -141,6 +143,13 @@ if arguments.contains("--version") {
 }
 if arguments.contains("--help") || arguments.contains("-h") {
     printUsage()
+    exit(0)
+}
+// Bağlantı durumu: `Workstation --connection` (ve `workstation connection`): Ekran Paylaşımı izleyicisi, süre, yol, gecikme.
+if arguments.contains("--connection") {
+    setvbuf(stdout, nil, _IOLBF, 0)
+    let collector = ConnectionCollector()
+    print(ConnectionStatus.cliText(collector.collect(), now: Date()))
     exit(0)
 }
 if arguments.contains("--status") {

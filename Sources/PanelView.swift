@@ -103,6 +103,9 @@ final class PanelModel: ObservableObject {
     /// Popover açık mı (kapalıyken fan animasyonu durdurulur).
     @Published var panelOpen = false
 
+    // Bağlantı kartı: Ekran Paylaşımı izleyicisi (bkz. AppDelegate+Connection)
+    @Published var connection = ConnectionSnapshot.empty
+
     // Remote → Wake-on-LAN bilgisi (Remote sekmesi açılınca bir kez okunur)
     @Published var netInfo: NetworkInfo?
 
@@ -477,6 +480,7 @@ private struct DesktopTab: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             DesktopReturnButton(model: model)
+            if model.connection.connected { ConnectionCard(model: model) }
             ProfilesCard(model: model)
             MonitorListHeader(model: model)
             DesktopModeHint(mode: model.mode)
@@ -546,6 +550,80 @@ private struct MonitorList: View {
     }
 }
 
+// MARK: - Bağlantı kartı
+
+private struct ConnectionCard: View {
+    @ObservedObject var model: PanelModel
+    var body: some View {
+        let snap: ConnectionSnapshot = model.connection
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Label(L("Bağlantı"), systemImage: "dot.radiowaves.left.and.right")
+                    .font(.system(size: 13, weight: .semibold))
+                Spacer()
+                ConnectionPill(connected: snap.connected)
+            }
+            if snap.connected {
+                ForEach(snap.viewers) { v in
+                    ConnectionViewerRows(viewer: v, now: snap.checkedAt)
+                }
+                if snap.tailscale == .missing && snap.viewers.contains(where: { $0.kind == .tailscale }) {
+                    InfoRow(icon: "questionmark.circle", text: L("Tailscale komutu bulunamadı: yol ve gecikme okunamadı."))
+                }
+            } else {
+                Text(L("Ekran Paylaşımı izleyicisi yok."))
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+            }
+        }
+        .cardStyle()
+    }
+}
+
+private struct ConnectionPill: View {
+    let connected: Bool
+    var body: some View {
+        let color: Color = connected ? Color.green : Color.secondary
+        return HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 7, height: 7)
+            Text(connected ? L("Bağlı") : L("Bağlı değil"))
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundColor(connected ? Color.green : Color.secondary)
+        }
+    }
+}
+
+private struct ConnectionViewerRows: View {
+    let viewer: ConnectionViewer
+    let now: Date
+    var body: some View {
+        let relay: Bool = ConnectionStatus.isRelay(viewer)
+        let head: String = ConnectionStatus.title(viewer)
+        let sub: String = (viewer.os.map { "\($0) · " } ?? "") + viewer.address + " · " + ConnectionStatus.kindText(viewer)
+        let dur: String = L("Süre: %@", ConnectionStatus.durationText(now.timeIntervalSince(viewer.since)))
+        let path: String = L("Yol: %@", ConnectionStatus.pathText(viewer))
+        return VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(head).font(.system(size: 12, weight: .semibold))
+                Text(sub).font(.system(size: 10)).foregroundColor(.secondary)
+            }
+            InfoRow(icon: "clock", text: dur)
+            InfoRow(icon: relay ? "arrow.triangle.swap" : "bolt.horizontal", text: path)
+            if relay {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill").frame(width: 16).foregroundColor(.orange)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(L(ConnectionStatus.relayWarning))
+                        Text(L(ConnectionStatus.lanHint)).foregroundColor(.secondary)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                .font(.system(size: 11))
+            }
+        }
+    }
+}
+
 // MARK: - Uyku sekmesi
 
 private struct SleepTab: View {
@@ -592,6 +670,7 @@ private struct RemoteTab: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             RemoteInfoCard(resolution: model.effectiveResolution)
+            ConnectionCard(model: model)
             PresetCard(model: model)
             BetterDisplayStatusCard(model: model)
             RoleConnectCard(model: model, client: model.client)

@@ -596,6 +596,91 @@ time,,interface,state,bytes_in,bytes_out,rx_dupe,rx_ooo,re-tx,rtt_avg,rcvsize,tx
     check(!rule.sample(idle: 0.1, at: Date(timeIntervalSince1970: 131), viewerActive: true), "izleyici varken uzak girdi (sayaç sıfırlandı) Remote'tan çıkarmaz")
     check(!rule.sample(idle: 0.1, at: Date(timeIntervalSince1970: 140), viewerActive: false), "izleyici az önce görüldü → 20 sn bekleme")
 
+    // 1.9.16: Bağlantı durumu kartı
+    let nt2 = """
+time,,interface,state,bytes_in,bytes_out,rx_dupe,rx_ooo,re-tx,rtt_avg,rcvsize,tx_win,tc_class,tc_mgt,cc_algo,P,C,R,W,arch,
+22:24:09.438653,tcp4 *:5900<->*:*,,Listen,,,,,,,,,,-,cubic,-,-,-,-,so,
+22:24:09.446631,tcp4 100.98.61.110:5900<->100.83.178.65:52257,utun6,Established,325342,585734294,550,0,2886504,52.72 ms,131072,1176128,RV,-,cubic,-,-,-,-,so,
+22:24:09.446700,tcp4 100.98.61.110:5900<->100.83.178.65:52258,utun6,Established,1,2,0,0,0,52 ms,1,1,RV,-,cubic,-,-,-,-,so,
+22:24:09.446800,tcp4 192.168.1.34:49372<->140.82.121.6:443,en0,Established,1,2,0,0,0,5 ms,1,1,RV,-,cubic,-,-,-,-,so,
+22:24:09.446900,tcp6 fd7a:115c:a1e0::829:3d6f.5900<->fd7a:115c:a1e0::9a29:b242.50000,utun6,Established,1,2,0,0,0,5 ms,1,1,RV,-,cubic,-,-,-,-,so,
+"""
+    let eps = ConnectionStatus.viewerEndpoints(fromNettop: nt2)
+    check(eps.count == 3 && eps[0] == ViewerEndpoint(address: "100.83.178.65", port: 52257), "nettop: izleyici uç noktaları")
+    check(eps[2] == ViewerEndpoint(address: "fd7a:115c:a1e0::9a29:b242", port: 50000), "nettop: IPv6 izleyici")
+    check(ConnectionStatus.viewerEndpoints(fromNettop: "22:24:09.4,tcp4 *:5900<->*:*,,Listen,,,,,,,,,,-,cubic,-,-,-,-,so,").isEmpty, "yalnızca LISTEN → izleyici yok")
+    check(ConnectionStatus.kind(of: "100.83.178.65") == .tailscale && ConnectionStatus.kind(of: "100.128.0.1") == .internet, "Tailscale 100.64/10 sınırı")
+    check(ConnectionStatus.kind(of: "192.168.1.20") == .lan && ConnectionStatus.kind(of: "10.0.0.5") == .lan && ConnectionStatus.kind(of: "172.20.1.1") == .lan, "özel ağ adresleri ev ağı")
+    check(ConnectionStatus.kind(of: "172.32.1.1") == .internet && ConnectionStatus.kind(of: "8.8.8.8") == .internet, "genel adres internet")
+    check(ConnectionStatus.kind(of: "127.0.0.1") == .local && ConnectionStatus.kind(of: "::1") == .local, "loopback bu Mac")
+    check(ConnectionStatus.kind(of: "fd7a:115c:a1e0::1") == .tailscale, "Tailscale IPv6")
+
+    let tsJSON = """
+{"TailscaleIPs":["100.98.61.110"],"Self":{"HostName":"studio","TailscaleIPs":["100.98.61.110"]},
+ "Peer":{"nodekey:aa":{"HostName":"ayaz","OS":"macOS","TailscaleIPs":["100.83.178.65","fd7a:115c:a1e0::9a29:b242"],"Relay":"fra","CurAddr":"","Active":true},
+         "nodekey:bb":{"HostName":"iphone172","OS":"iOS","TailscaleIPs":["100.118.12.92"],"Relay":"fra","CurAddr":"192.168.1.40:41641","Active":true}}}
+"""
+    let ts = ConnectionStatus.parseTailscaleStatus(Data(tsJSON.utf8))
+    check(ts?.selfName == "studio" && ts?.peers.count == 2, "Tailscale durumu ayrıştırılır")
+    let ayaz = ts?.peer(for: "100.83.178.65")
+    check(ayaz?.name == "ayaz" && ayaz?.os == "macOS", "IP → düğüm adı")
+    check(ayaz.map(ConnectionStatus.path(of:)) == .relay("fra"), "CurAddr boş + röle → röle")
+    check(ts?.peer(for: "100.118.12.92").map(ConnectionStatus.path(of:)) == .direct("192.168.1.40:41641"), "CurAddr dolu → doğrudan")
+    check(ts?.peer(for: "fd7a:115c:a1e0::9a29:b242")?.name == "ayaz", "IPv6 ile de eşleşir")
+    check(ConnectionStatus.parseTailscaleStatus(Data("not json".utf8)) == nil, "bozuk JSON → nil")
+
+    let pong1 = ConnectionStatus.parsePing("pong from ayaz (100.83.178.65) via DERP(fra) in 45ms\n")
+    check(pong1?.path == .relay("fra") && pong1?.latencyMs == 45, "ping: DERP rölesi")
+    let pong2 = ConnectionStatus.parsePing("pong from ayaz (100.83.178.65) via 192.168.1.5:41641 in 3ms")
+    check(pong2?.path == .direct("192.168.1.5:41641") && pong2?.latencyMs == 3, "ping: doğrudan")
+    check(ConnectionStatus.parsePing("ping \"100.83.178.65\" timed out\nno reply") == nil, "ping: yanıt yok → nil")
+    check(ConnectionStatus.parsePing("pong from x (1.2.3.4) via DERP(fra) in 12.6ms")?.latencyMs == 13, "ping: ondalık ms yuvarlanır")
+
+    check(ConnectionStatus.parseElapsed("04:53") == 293 && ConnectionStatus.parseElapsed("1:02:03") == 3723 &&
+          ConnectionStatus.parseElapsed("2-00:00:10") == 172_810, "ps etime çözülür")
+    check(ConnectionStatus.agentUptime(fromPS: " 05:32:45 /usr/libexec/foo\n   04:53 /System/.../ScreensharingAgent\n") == 293, "ScreensharingAgent çalışma süresi")
+    check(ConnectionStatus.agentUptime(fromPS: "05:32 /usr/bin/foo") == nil, "ajan yok → nil")
+
+    check(ConnectionStatus.durationText(40) == "40 sn" && ConnectionStatus.durationText(125) == "2 dk" &&
+          ConnectionStatus.durationText(3600) == "1 sa" && ConnectionStatus.durationText(3900) == "1 sa 5 dk", "süre metni")
+
+    var trk = ConnectionSessionTracker()
+    let t0 = Date(timeIntervalSince1970: 1000)
+    let hintDate = t0.addingTimeInterval(-300)
+    let s1 = trk.update(addresses: ["1.1.1.1"], now: t0, hint: { hintDate })
+    check(s1["1.1.1.1"] == hintDate, "açılışta zaten bağlı oturum: ajan başlangıcı kullanılır")
+    let s2 = trk.update(addresses: ["1.1.1.1", "2.2.2.2"], now: t0.addingTimeInterval(10), hint: { hintDate })
+    check(s2["1.1.1.1"] == hintDate && s2["2.2.2.2"] == t0.addingTimeInterval(10), "yeni izleyici kendi anını alır, ipucu yalnızca ilk örneklemede")
+    let s3 = trk.update(addresses: [], now: t0.addingTimeInterval(20))
+    check(s3.isEmpty, "kopunca unutulur")
+    let s4 = trk.update(addresses: ["1.1.1.1"], now: t0.addingTimeInterval(30), hint: { hintDate })
+    check(s4["1.1.1.1"] == t0.addingTimeInterval(30), "yeniden bağlanma yeni oturum")
+
+    let nowC = Date(timeIntervalSince1970: 5000)
+    let relayViewer = ConnectionViewer(address: "100.83.178.65", kind: .tailscale, name: "ayaz", os: "macOS", path: .relay("fra"), latencyMs: 45, since: nowC.addingTimeInterval(-720))
+    let directViewer = ConnectionViewer(address: "100.83.178.65", kind: .tailscale, name: "ayaz", os: "macOS", path: .direct("1.2.3.4:41641"), latencyMs: 12, since: nowC.addingTimeInterval(-60))
+    check(ConnectionStatus.pathText(relayViewer) == "Röle (fra) · 45 ms" && ConnectionStatus.pathText(directViewer) == "Doğrudan · 12 ms", "yol metni")
+    check(ConnectionStatus.isRelay(relayViewer) && !ConnectionStatus.isRelay(directViewer), "röle uyarısı koşulu")
+    let cliRelay = ConnectionStatus.cliText(ConnectionSnapshot(viewers: [relayViewer], tailscale: .ok, checkedAt: nowC), now: nowC)
+    check(cliRelay.contains("ayaz (macOS)") && cliRelay.contains("12 dk") && cliRelay.contains("Röle (fra)") && cliRelay.contains("studio.local"), "CLI: röle ayrıntısı ve ev ağı önerisi")
+    let cliDirect = ConnectionStatus.cliText(ConnectionSnapshot(viewers: [directViewer], tailscale: .ok, checkedAt: nowC), now: nowC)
+    check(!cliDirect.contains("⚠") && cliDirect.contains("Doğrudan"), "CLI: doğrudan yolda uyarı yok")
+    check(ConnectionStatus.cliText(.empty, now: nowC) == "Ekran Paylaşımı: bağlı değil", "CLI: bağlı değil")
+    check(ConnectionStatus.cliText(ConnectionSnapshot(viewers: [relayViewer], tailscale: .missing, checkedAt: nowC), now: nowC).contains("Tailscale komutu bulunamadı"), "CLI: Tailscale yoksa nazikçe söyler")
+    check(ConnectionStatus.tooltip(ConnectionSnapshot(viewers: [directViewer], tailscale: .ok, checkedAt: nowC), now: nowC)?.contains("ayaz") == true, "ipucu bağlanan adı içerir")
+    check(ConnectionStatus.tooltip(.empty, now: nowC) == nil, "bağlı değilken ipucu yok")
+    let lanViewer = ConnectionViewer(address: "192.168.1.50", kind: .lan, name: nil, os: nil, path: .direct(nil), latencyMs: nil, since: nowC)
+    check(ConnectionStatus.pathText(lanViewer) == "Ev ağı (doğrudan)" && ConnectionStatus.title(lanViewer) == "Ev ağı", "ev ağı bağlantısı")
+
+    check(ConnectionPolicy.interval(panelOpen: true) == 5 && ConnectionPolicy.interval(panelOpen: false) == 20, "yoklama: panel açık 5 sn, kapalı 20 sn")
+    let snapA = ConnectionSnapshot(viewers: [directViewer], tailscale: .ok, checkedAt: nowC)
+    let snapB = ConnectionSnapshot(viewers: [directViewer], tailscale: .ok, checkedAt: nowC.addingTimeInterval(20))
+    check(!ConnectionPolicy.shouldPublish(old: snapA, new: snapB, panelOpen: false), "kapalıyken değişmeyen durum yeniden yayınlanmaz")
+    check(ConnectionPolicy.shouldPublish(old: snapA, new: snapB, panelOpen: true), "açıkken süre güncellensin")
+    check(ConnectionPolicy.shouldPublish(old: snapA, new: .empty, panelOpen: false), "kapalıyken kopma yayınlanır")
+    check(ConnectionPolicy.shouldPublish(old: .empty, new: snapA, panelOpen: false), "kapalıyken bağlanma yayınlanır")
+    check(!ConnectionSnapshot.empty.connected && snapA.connected, "bağlı bayrağı")
+    check(L10n.en["Röle (%@)"] == "Relay (%@)" && L10n.en[ConnectionStatus.relayWarning] != nil && L10n.en[ConnectionStatus.lanHint] != nil, "İngilizce karşılıklar var")
     check(RemotePreset.framebufferPixels(width: 1728, height: 1117, hiDPI: true) == 3456 * 2234, "16 inç HiDPI 7,7 MP")
     check(RemotePreset.framebufferPixels(width: 1728, height: 1117, hiDPI: false) == 1728 * 1117, "aynı boyut 1x dörtte bir")
     check(RemotePreset.framebufferPixels(width: 1280, height: 800, hiDPI: false) == 1_024_000, "Performans ön ayarı 1,0 MP")
