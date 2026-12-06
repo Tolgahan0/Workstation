@@ -105,6 +105,10 @@ final class PanelModel: ObservableObject {
 
     // Bağlantı kartı: Ekran Paylaşımı izleyicisi (bkz. AppDelegate+Connection)
     @Published var connection = ConnectionSnapshot.empty
+    // Pano köprüsü (bkz. AppDelegate+Clipboard)
+    @Published var clipStatus = ClipboardBridgeStatus()
+    @Published var clipEnabled = true
+    var onToggleClipboard: (Bool) -> Void = { _ in }
 
     // Remote → Wake-on-LAN bilgisi (Remote sekmesi açılınca bir kez okunur)
     @Published var netInfo: NetworkInfo?
@@ -575,8 +579,25 @@ private struct ConnectionCard: View {
                     .font(.system(size: 11))
                     .foregroundColor(.secondary)
             }
+            ClipboardRow(model: model)
         }
         .cardStyle()
+    }
+}
+
+private struct ClipboardRow: View {
+    @ObservedObject var model: PanelModel
+    var body: some View {
+        let line: String = ClipboardBridgeStatus.line(model.clipStatus, viewerConnected: model.connection.connected, now: Date())
+        return Toggle(isOn: Binding(get: { model.clipEnabled }, set: { model.onToggleClipboard($0) })) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L("Pano köprüsü (kopyala-yapıştır)")).font(.system(size: 11))
+                Text(line).font(.system(size: 10)).foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .toggleStyle(.switch)
+        .controlSize(.small)
     }
 }
 

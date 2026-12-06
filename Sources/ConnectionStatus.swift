@@ -29,12 +29,15 @@ struct TailscalePeer: Equatable {
     var relay: String
     var curAddr: String
     var active: Bool
+    var userID: Int64 = 0
 }
 
 struct TailscaleStatus: Equatable {
     var selfName: String
     var selfIPs: [String]
     var peers: [TailscalePeer]
+    var selfUserID: Int64 = 0
+    var selfDNSName: String = ""
 
     func peer(for ip: String) -> TailscalePeer? { peers.first { $0.ips.contains(ip) } }
 }
@@ -127,9 +130,12 @@ enum ConnectionStatus {
                 ips: (p["TailscaleIPs"] as? [String]) ?? [],
                 relay: (p["Relay"] as? String) ?? "",
                 curAddr: (p["CurAddr"] as? String) ?? "",
-                active: (p["Active"] as? Bool) ?? false))
+                active: (p["Active"] as? Bool) ?? false,
+                userID: (p["UserID"] as? NSNumber)?.int64Value ?? 0))
         }
-        return TailscaleStatus(selfName: (me?["HostName"] as? String) ?? "", selfIPs: selfIPs, peers: peers)
+        return TailscaleStatus(selfName: (me?["HostName"] as? String) ?? "", selfIPs: selfIPs, peers: peers,
+                               selfUserID: (me?["UserID"] as? NSNumber)?.int64Value ?? 0,
+                               selfDNSName: ((me?["DNSName"] as? String) ?? "").trimmingCharacters(in: CharacterSet(charactersIn: ".")))
     }
 
     /// `pong from ayaz (100.83.178.65) via DERP(fra) in 45ms` / `… via 192.168.1.5:41641 in 3ms`.

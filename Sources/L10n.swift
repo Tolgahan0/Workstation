@@ -22,6 +22,16 @@ enum L10n {
     }
 
     static let en: [String: String] = [
+        "Pano köprüsü (kopyala-yapıştır)": "Clipboard bridge (copy & paste)",
+        "Pano köprüsü kapalı.": "Clipboard bridge is off.",
+        "Pano köprüsü: Tailscale bulunamadı, bekleniyor.": "Clipboard bridge: Tailscale not found, waiting.",
+        "Pano köprüsü: MacBook yardımcısı bağlı · son: %@ %@ (%@ önce)": "Clipboard bridge: MacBook helper connected · last: %@ %@ (%@ ago)",
+        "Pano köprüsü: MacBook yardımcısı bağlı.": "Clipboard bridge: MacBook helper connected.",
+        "Pano köprüsü: MacBook'ta yardımcı görünmüyor (kurulum komutunu çalıştır).": "Clipboard bridge: no helper seen on the MacBook (run the setup command).",
+        "Pano köprüsü hazır: bağlanınca eşitler.": "Clipboard bridge ready: syncs once a viewer connects.",
+        "metin": "text",
+        "görsel": "image",
+        "dosya": "file",
         "Tailscale cihazı": "Tailscale device",
         "Ev ağı": "Home network",
         "Bu Mac": "This Mac",

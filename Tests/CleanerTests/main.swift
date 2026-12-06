@@ -898,6 +898,78 @@ do {
     check(a1.animationKey != a3.animationKey, "halka: temizlik sonrası değişim canlandırılır")
 }
 
+// MARK: Pano köprüsü
+do {
+    func req(_ raw: String) -> HTTPParse { MiniHTTP.parse(Data(raw.utf8)) }
+    let base = "PUT /v1/clip?x=a%20b&y=1 HTTP/1.1\r\nHost: studio.ts.net:47831\r\nX-WS-Clip: 1\r\nX-Kind: text\r\nContent-Length: 5\r\n\r\nhello"
+    if case .request(let r) = req(base) {
+        check(r.method == "PUT" && r.path == "/v1/clip", "HTTP: yöntem ve yol")
+        check(r.query["x"] == "a b" && r.query["y"] == "1", "HTTP: sorgu çözülür")
+        check(r.contentLength == 5 && r.header("X-Kind") == "text" && r.header("host") == "studio.ts.net:47831", "HTTP: başlıklar")
+        check(base.utf8.count - r.headerBytes == 5, "HTTP: başlık uzunluğu gövdeyi ayırır")
+    } else { check(false, "HTTP: geçerli istek ayrıştırılmalı") }
+    check(req("GET /v1/ping HTTP/1.1\r\nHost: a") == .needMore, "HTTP: eksik başlık beklenir")
+    check(req("GARBAGE\r\n\r\n") == .bad, "HTTP: bozuk istek satırı")
+    check(req("GET / HTTP/1.1\r\nContent-Length: -1\r\n\r\n") == .bad, "HTTP: negatif uzunluk")
+    check(req("PUT / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n") == .bad, "HTTP: chunked reddedilir")
+    check(MiniHTTP.parse(Data(repeating: 65, count: 20_000)) == .bad, "HTTP: çok büyük başlık reddedilir")
+    let head = String(data: MiniHTTP.responseHead(status: 204, headers: ["X-Seq": "3\r\nEvil: 1"], contentLength: 0), encoding: .utf8) ?? ""
+    check(head.hasPrefix("HTTP/1.1 204 No Content") && !head.contains("Evil"), "HTTP: yanıt başlığında satır enjeksiyonu yok")
+
+    let me = TailscalePeer(name: "macbook", os: "macOS", ips: ["100.1.1.2"], relay: "", curAddr: "", active: true, userID: 7)
+    let other = TailscalePeer(name: "friend", os: "linux", ips: ["100.1.1.3"], relay: "", curAddr: "", active: true, userID: 9)
+    var st = TailscaleStatus(selfName: "studio", selfIPs: ["100.1.1.1"], peers: [me, other])
+    st.selfUserID = 7; st.selfDNSName = "studio.tail9.ts.net"
+    check(ClipboardAuth.allows(remoteIP: "100.1.1.2", status: st), "yetki: aynı kullanıcının cihazı")
+    check(!ClipboardAuth.allows(remoteIP: "100.1.1.3", status: st), "yetki: başka kullanıcının cihazı reddedilir")
+    check(!ClipboardAuth.allows(remoteIP: "100.1.1.9", status: st), "yetki: bilinmeyen adres reddedilir")
+    check(!ClipboardAuth.allows(remoteIP: "100.1.1.2", status: nil), "yetki: Tailscale durumu yoksa reddedilir")
+    var st0 = st; st0.selfUserID = 0
+    check(!ClipboardAuth.allows(remoteIP: "100.1.1.2", status: st0), "yetki: kullanıcı kimliği bilinmiyorsa reddedilir")
+    check(ClipboardAuth.hostAllowed("studio.tail9.ts.net:47831", status: st, ip: "100.1.1.1", port: 47831), "Host: DNS adı")
+    check(ClipboardAuth.hostAllowed("100.1.1.1:47831", status: st, ip: "100.1.1.1", port: 47831), "Host: IP")
+    check(!ClipboardAuth.hostAllowed("evil.example.com:47831", status: st, ip: "100.1.1.1", port: 47831), "Host: yabancı ad reddedilir")
+    check(!ClipboardAuth.hostAllowed(nil, status: st, ip: "100.1.1.1", port: 47831), "Host: başlık yoksa reddedilir")
+    func gate(_ hdr: String, ip: String = "100.1.1.2", viewer: Bool = true) -> Int {
+        guard case .request(let r) = req("GET /v1/clip HTTP/1.1\r\n\(hdr)\r\n\r\n") else { return -1 }
+        return ClipboardAuth.requestAllowed(r, remoteIP: ip, status: st, localIP: "100.1.1.1", port: 47831, viewerConnected: viewer).code
+    }
+    check(gate("Host: studio.tail9.ts.net:47831\r\nX-WS-Clip: 1") == 200, "kapı: her şey doğruysa 200")
+    check(gate("Host: studio.tail9.ts.net:47831") == 403, "kapı: özel başlık yoksa 403")
+    check(gate("Host: studio.tail9.ts.net:47831\r\nX-WS-Clip: 1", ip: "100.1.1.3") == 403, "kapı: yabancı kullanıcı 403")
+    check(gate("Host: studio.tail9.ts.net:47831\r\nX-WS-Clip: 1", viewer: false) == 503, "kapı: izleyici yokken 503")
+    check(gate("Host: x.com:47831\r\nX-WS-Clip: 1") == 403, "kapı: yanlış Host 403")
+
+    check(ClipboardPolicy.shouldSkip(types: ["public.utf8-plain-text", "org.nspasteboard.ConcealedType"]), "gizli pano atlanır")
+    check(!ClipboardPolicy.shouldSkip(types: ["public.utf8-plain-text"]), "normal pano atlanmaz")
+    check(ClipboardPolicy.chooseKind(hasFileURLs: true, hasText: true, hasImage: true) == .files, "tür: dosya önce")
+    check(ClipboardPolicy.chooseKind(hasFileURLs: false, hasText: true, hasImage: true) == .text, "tür: metin görselden önce")
+    check(ClipboardPolicy.chooseKind(hasFileURLs: false, hasText: false, hasImage: true) == .image, "tür: görsel")
+    check(ClipboardPolicy.chooseKind(hasFileURLs: false, hasText: false, hasImage: false) == nil, "tür: boş pano")
+    check(ClipboardPolicy.sanitizeFileName("../../etc/passwd") == "passwd", "dosya adı: yol kaçışı")
+    check(ClipboardPolicy.sanitizeFileName("..") == "dosya" && ClipboardPolicy.sanitizeFileName("") == "dosya", "dosya adı: boş/..")
+    check(ClipboardPolicy.sanitizeFileName(".bashrc") == "bashrc", "dosya adı: gizli başlangıç")
+    check(ClipboardPolicy.sanitizeFileName("a\u{0}b\n.txt") == "ab.txt", "dosya adı: denetim karakterleri")
+    check(ClipboardPolicy.uniqueName("a.txt", taken: ["a.txt", "a 2.txt"]) == "a 3.txt", "benzersiz ad")
+    check(ClipboardPolicy.uniqueName("a", taken: []) == "a", "benzersiz ad: çakışma yok")
+
+    var cs = ClipboardBridgeStatus()
+    let now = Date()
+    cs.enabled = false
+    check(ClipboardBridgeStatus.line(cs, viewerConnected: true, now: now) == "Pano köprüsü kapalı.", "durum: kapalı")
+    cs.enabled = true
+    check(ClipboardBridgeStatus.line(cs, viewerConnected: true, now: now).contains("Tailscale bulunamadı"), "durum: Tailscale yok")
+    cs.listening = true
+    check(ClipboardBridgeStatus.line(cs, viewerConnected: false, now: now).contains("hazır"), "durum: hazır")
+    check(ClipboardBridgeStatus.line(cs, viewerConnected: true, now: now).contains("yardımcı görünmüyor"), "durum: yardımcı yok")
+    cs.helperLastSeen = now.addingTimeInterval(-2)
+    check(ClipboardBridgeStatus.line(cs, viewerConnected: true, now: now).contains("bağlı"), "durum: yardımcı bağlı")
+    cs.lastSyncAt = now.addingTimeInterval(-30); cs.lastKind = .text; cs.lastDirection = "→ mini"
+    check(ClipboardBridgeStatus.line(cs, viewerConnected: true, now: now).contains("metin → mini"), "durum: son eşitleme")
+    cs.helperLastSeen = now.addingTimeInterval(-60)
+    check(!cs.helperActive(now: now), "yardımcı 15 sn sessizse canlı değil")
+}
+
 // MARK: Dil
 do {
     check(L10n.isTurkish, "test ortamı Türkçe")

@@ -33,6 +33,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     let connectionQueue = DispatchQueue(label: "com.tolgahanayaz.workstationmode.connection", qos: .utility)
     var connectionTimer: Timer?
     var connectionPolling = false
+    /// Pano köprüsü (bkz. AppDelegate+Clipboard).
+    let clipboardBridge = ClipboardBridge()
     /// Yeni sürüm varken simgenin tamamı kırmızı (şablon değil); güncellenince normale döner.
     private(set) var updateIconRed = false
 
@@ -134,6 +136,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         wireApps()
         wireUpdater()
         startConnectionMonitor()
+        startClipboardBridge()
         wireResources()
         startRoles()
         registerObservers()

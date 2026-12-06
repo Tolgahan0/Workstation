@@ -263,7 +263,7 @@ Tests/run-tests.sh                 # çekirdek testleri (macOS ya da Linux)
 - **Yeni sürüm yayınlamak:** `VERSION`'ı artır, `scripts/version.sh sync` çalıştır, commit'le, sonra
 
   ```bash
-  git tag v1.9.16 && git push origin v1.9.16
+  git tag v1.9.17 && git push origin v1.9.17
   ```
 
   GitHub Actions ([`release.yml`](.github/workflows/release.yml)) testleri çalıştırır, evrensel derler ve sürüme `Workstation-<sürüm>.dmg`, `.zip`, `SHA256SUMS.txt` ve `latest.json` ekler. Sürüm adında `-` varsa (ör. `v1.9.0-beta.1`) beta olarak yayınlanır.
@@ -299,3 +299,21 @@ türetilmiş sürümler de aynı lisansla, kaynak koduyla birlikte dağıtılmal
 ## Bağlantı kartı (1.9.16)
 
 Panelde (Remote sekmesi; Masaüstü sekmesinde yalnızca biri bağlıyken) **Bağlantı** kartı: Ekran Paylaşımı izleyicisi bağlı mı, adresi ve Tailscale düğüm adı (ör. `ayaz` = MacBook), süre, ağ yolu (doğrudan / Tailscale rölesi) ve gecikme. Röleyse Yüksek Performans için uyarı ve ev ağı önerisi çıkar. Biri bağlıyken menü çubuğu simgesinin sağ üstünde turkuaz bir nokta yanar (kırmızı güncelleme rengiyle çakışmaz; ayrı katmandır, üzerine gelince ipucu). Okuma root gerektirmez: kurulu 5900 bağlantısı `nettop` ile, Tailscale bilgisi `tailscale status --json` ve `tailscale ping` ile alınır (Tailscale yoksa yol/gecikme gösterilmez). Panel açıkken 5 sn'de, kapalıyken 20 sn'de bir tek `nettop` çalışır.
+
+## Pano köprüsü: MacBook ↔ Mac mini kopyala-yapıştır (1.9.17)
+
+**Sorun:** Ekran Paylaşımı'nın kendi paylaşılan panosu (Düzen › *Use Shared Clipboard*) yalnızca istemci tarafında bir ayarla (`com.apple.ScreenSharing` › `disableAutoPasteboard`, ikilide doğrulandı) ve oturumun menüsüyle çalışır; Yüksek Performans'ta davranışı Apple tarafından belgelenmemiştir ve mini'nin günlüklerinde hiçbir aktarım izi yazılmaz, yani sessizce çalışmayabilir.
+
+**Çözüm (iki katman):**
+1. `scripts/macos-screen-sharing-setup.sh` MacBook'ta `disableAutoPasteboard=false` yazar (her çalıştırmada aynı sonuç; yazılamazsa uyarır).
+2. Workstation, **Tailscale arayüzünde** (`100.x`, `47831`) küçük bir HTTP köprüsü açar; MacBook'ta kurulan küçük bir yardımcı (LaunchAgent, `osascript -l JavaScript`, ağır uygulama yok) panoyu iki yönde eşitler: **metin, görsel (PNG), dosya ve klasör** (klasör zip olarak gelir; en çok 30 dosya, dosya başına 1 GB).
+
+**Güvenlik:** internete açık port yok; yalnızca Tailscale adresine bağlanır. İstek, aynı Tailscale hesabına ait bir cihazdan gelmeli (WireGuard kaynak adresi sahte olamaz), `X-WS-Clip` başlığı taşımalı ve `Host` başlığı mini'nin tailnet adlarından biri olmalı (DNS-rebinding/tarayıcı saldırılarına karşı). **Yalnızca Ekran Paylaşımı izleyicisi bağlıyken** yanıt verir ve mini'nin panosuna dokunur; izleyici yokken 503. Pano içeriği yalnızca bellekte tutulur, günlüğe sadece "metin/görsel/dosya eşitlendi" yazılır. Parola yöneticilerinin gizli/geçici panoları (`org.nspasteboard.ConcealedType` vb.) eşitlenmez. Alınan dosyalar `~/Library/Caches/Workstation/Pano` (mini) ve `~/Library/Caches/WorkstationPano` (MacBook) altına iner; 3 günden eskiler silinir.
+
+**Kurulum (MacBook, bir kez):**
+
+```
+curl -fsSL https://raw.githubusercontent.com/Tolgahan0/Workstation/main/scripts/macos-screen-sharing-setup.sh | bash
+```
+
+Aynı komut kısayolları da yeniler. Atlamak için `WORKSTATION_NO_CLIP=1`, kaldırmak için `WORKSTATION_CLIP_UNINSTALL=1` ortam değişkeniyle çalıştır. Mini'de ek bir şey gerekmez (uygulama güncellenince köprü kendiliğinden açılır); Bağlantı kartında **Pano köprüsü** anahtarı ve durum satırı vardır.
