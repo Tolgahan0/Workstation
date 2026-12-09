@@ -52,6 +52,8 @@ func printUsage() {
           Workstation --clean [--dry-run]          Disk cleaner: only scans and lists
           Workstation --clean --yes                Cleans the selected categories (each item is re-checked before deletion)
           Workstation --clean --auto               Cleans the safe set used by auto mode
+          Workstation --clean --full [--json|--save] Full disk scan: every developer cache, AI model, app cache and big unknown folder (report only)
+          Workstation --clean --full --yes         Cleans only the pre-selected "safe" items (asks for confirmation)
         URL: workstation://remote[?res=WxH] | workstation://sleep | workstation://desktop
              workstation://profile/<name> | workstation://fan/auto|half|max | workstation://keepawake/on|off|3h
              workstation://clean/scan | workstation://clean/auto
@@ -71,6 +73,8 @@ func printUsage() {
       Workstation --clean [--dry-run]          Disk temizleyici: yalnızca tarar ve listeler
       Workstation --clean --yes                Seçili kategorileri temizler (her öğe silmeden önce yeniden denetlenir)
       Workstation --clean --auto               Otomatik moddaki güvenli kümeyi temizler
+      Workstation --clean --full [--json|--save] Tam disk taraması: tüm geliştirici önbellekleri, yapay zekâ modelleri, uygulama önbellekleri, büyük bilinmeyenler (yalnızca rapor)
+      Workstation --clean --full --yes         Yalnızca önceden seçili "güvenli" öğeleri temizler (onay sorar)
     URL: workstation://remote[?res=WxH] | workstation://sleep | workstation://desktop
          workstation://profile/<ad> | workstation://fan/auto|half|max | workstation://keepawake/on|off|3h
          workstation://clean/scan | workstation://clean/auto
@@ -117,6 +121,7 @@ func forwardModeAndExit(_ mode: WorkMode, resolution: String?) -> Never {
 let arguments = CommandLine.arguments
 // Disk temizleyici: arayüz olmadan çalışır (SSH'tan da). Örn. `--clean --dry-run`, `--clean --yes`, `--clean --auto`.
 if arguments.contains("--clean") {
+    FullScanCLI.configure = { FullScanPlatform.configure($0) }
     setvbuf(stdout, nil, _IOLBF, 0)
     exit(CleanerCLI.run(arguments))
 }

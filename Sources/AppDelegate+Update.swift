@@ -80,7 +80,8 @@ extension AppDelegate {
                 let now = Date()
                 u.lastChecked = now
                 UserDefaults.standard.set(now, forKey: "updateLastChecked")
-                self.scheduleUpdateCheck(after: UpdatePolicy.checkInterval)
+                if case .failure = result { self.updateCheckFailures += 1 } else { self.updateCheckFailures = 0 }
+                self.scheduleUpdateCheck(after: UpdatePolicy.retryDelay(failures: self.updateCheckFailures))
                 switch result {
                 case .success(let c?):
                     u.candidate = c
@@ -119,7 +120,9 @@ extension AppDelegate {
                     u.phase = manual ? .upToDate : .idle
                     self.setUpdateIcon(false)
                 case .failure(let e):
-                    Log.warn("Güncelleme kontrolü başarısız: \(e.localizedDescription)")
+                    Log.warn("Güncelleme kontrolü başarısız: \(e.localizedDescription) (yeniden deneme: \(Int(UpdatePolicy.retryDelay(failures: self.updateCheckFailures) / 60)) dk)")
+                    // Aday biliniyorsa simge kırmızı kalır (geçici ağ hatası onu söndürmez).
+                    if u.candidate != nil { self.setUpdateIcon(true) }
                     if manual || u.phase == .checking {
                         u.phase = manual ? .failed(L("Kontrol edilemedi: %@", e.localizedDescription)) : (u.candidate != nil ? .available : .idle)
                     }

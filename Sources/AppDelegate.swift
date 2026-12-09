@@ -33,6 +33,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     let connectionQueue = DispatchQueue(label: "com.tolgahanayaz.workstationmode.connection", qos: .utility)
     var connectionTimer: Timer?
     var connectionPolling = false
+    /// Tam disk taraması (bkz. AppDelegate+FullScan).
+    let fullScan = FullScanModel()
+    var fullScanWindow: NSWindow?
+    var fullScanCancel: CancelToken?
     /// Pano köprüsü (bkz. AppDelegate+Clipboard).
     let clipboardBridge = ClipboardBridge()
     /// Yeni sürüm varken simgenin tamamı kırmızı (şablon değil); güncellenince normale döner.
@@ -79,6 +83,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     var helperAlert: NSAlert?
     /// workstation://update: denetim bitince bulunan sürüm hemen kurulur.
     var installAfterCheck = false
+    /// Art arda başarısız güncelleme kontrolü (yeniden deneme aralığı için).
+    var updateCheckFailures = 0
     // Geliştirici Temizleyici
     var cleanerCancel: CancelToken?
     var cleanerTimer: Timer?
@@ -137,6 +143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         wireUpdater()
         startConnectionMonitor()
         startClipboardBridge()
+        wireFullScan()
         wireResources()
         startRoles()
         registerObservers()
@@ -399,11 +406,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     /// Güncelleme var → kırmızı simge; yok → normal şablon simge.
+    /// Her çağrıda görüntü yeniden atanır (yalnızca durum değişince değil): menü çubuğu/görünüm yeniden kurulursa
+    /// ya da kalınlık değişirse kırmızı simge sessizce kaybolmasın.
     func setUpdateIcon(_ red: Bool) {
-        guard red != updateIconRed, let button = statusItem?.button else { return }
+        guard let button = statusItem?.button else { return }
+        let changed = red != updateIconRed
         updateIconRed = red
         button.image = IconRenderer.menuBarImage(thickness: NSStatusBar.system.thickness, tint: red ? IconRenderer.updateTint : nil)
-        updateUI()
+        button.setAccessibilityLabel(red ? L("Workstation — güncelleme var") : "Workstation")
+        if changed {
+            Log.info("Menü çubuğu simgesi: \(red ? "kırmızı (güncelleme var)" : "normal")")
+            updateUI()
+        }
     }
 
     /// Paneli programla aç (ör. güncelleme bildirimine tıklanınca).
@@ -837,6 +851,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     @objc private func screensDidWake(_ note: Notification) {
         Log.info("NSWorkspace.screensDidWakeNotification (mod: \(currentMode.rawValue))")
         handleWake(kind: "ekran")
+        updateCheckAfterWake()
+        setUpdateIcon(updateIconRed)
     }
 
     private func handleWake(kind: String) {
@@ -965,6 +981,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             switch action {
             case .scan: startCleanerScan(trigger: .url)
             case .auto: runAutoClean(trigger: .url)
+            case .full: openFullScanWindow(start: true)
             }
         }
     }

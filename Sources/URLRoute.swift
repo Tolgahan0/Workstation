@@ -5,13 +5,13 @@ import Foundation
 ///   workstation://profile/<ad>
 ///   workstation://fan/auto|half|max
 ///   workstation://keepawake/on|off[?hours=2|minutes=90] · workstation://keepawake/3h
-///   workstation://clean/scan · workstation://clean/auto
+///   workstation://clean/scan · workstation://clean/auto · workstation://clean/full
 ///   workstation://fit?res=WxH (Remote sürerken sanal ekranı istemciye uydur)
 ///   workstation://update (denetle, varsa kur) · workstation://update/check (yalnızca denetle)
 ///   workstation://input/test[?sec=30] (Masaüstünde yerel girdi algılamayı dener, yalnızca günlüğe yazar)
 ///   workstation://input/access (Giriş İzleme iznini ister / ayarı açar)
 enum URLRoute: Equatable {
-    enum CleanAction: Equatable { case scan, auto }
+    enum CleanAction: Equatable { case scan, auto, full }
 
     case mode(WorkMode, resolution: String?)
     case profile(String)
@@ -48,6 +48,7 @@ enum URLRoute: Equatable {
             switch (pathParts.first ?? "scan").lowercased() {
             case "scan", "tara": return .clean(.scan)
             case "auto", "otomatik", "run": return .clean(.auto)
+            case "full", "tam", "all", "hepsi": return .clean(.full)
             default: return nil
             }
         case "fit", "uydur":

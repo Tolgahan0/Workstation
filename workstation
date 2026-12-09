@@ -5,6 +5,8 @@
 #   workstation sleep | desktop | status [-v] | connection | log | rescue
 #   workstation profile <ad> | fan auto|half|max | keepawake on|off|1h|3h|90m|status
 #   workstation clean [--dry-run | --yes | --auto] [--verbose]   (geliştirici disk temizleyici)
+#   workstation clean --full [--json | --save | --out f.json] [--yes]   (tam disk taraması; varsayılan yalnızca rapor)
+#   workstation clean full-app                                  (tam tarama penceresini açar ve tarar)
 #   workstation netinfo        (Wake-on-LAN için MAC / IP / yayın adresi; workstation-connect --setup kullanır)
 # Örnek: ssh studio workstation remote 1512x982
 # İstemci Mac'te otomatik çözünürlük için: workstation-connect studio
@@ -41,6 +43,7 @@ usage() {
   t "  fan     → fan modu: auto (Otomatik) | half (Yarım) | max (Full Blast)" "  fan     → fan mode: auto | half | max (Full Blast)"
   t "  keepawake → Uyanık tut: on (süresiz) | off | 1h | 3h | 90m | status" "  keepawake → keep awake: on (indefinitely) | off | 1h | 3h | 90m | status"
   t "  clean   → disk temizleyici: --dry-run (varsayılan, sadece listeler) | --yes (temizle) | --auto (güvenli küme)" "  clean   → disk cleaner: --dry-run (default, only lists) | --yes (clean) | --auto (safe set)"
+  t "            --full: tam tarama (her şey) · --json · --save (Masaüstü'ne rapor) · full-app (pencere)" "            --full: full scan (everything) · --json · --save (report to Desktop) · full-app (window)"
   t "  apps    → unused [--days N]: uzun süredir açılmayan uygulamalar · leftovers <Uyg.>: kalıntılar · uninstall <Uyg.> --yes: Çöp'e taşı" "  apps    → unused [--days N]: long-unused apps · leftovers <App>: leftovers · uninstall <App> --yes: move to Trash"
   t "            --verbose: atlanan öğeleri ve nedenlerini de göster · scan-app: taramayı uygulamada başlat" "            --verbose: also show skipped items and why · scan-app: start a scan in the app"
 }
@@ -82,6 +85,7 @@ case "${1:-}" in
   clean)
     shift
     if [[ "${1:-}" == "scan-app" ]]; then open_url "workstation://clean/scan"; exit 0; fi
+    if [[ "${1:-}" == "full-app" ]]; then open_url "workstation://clean/full"; exit 0; fi
     [[ -x "$APP/Contents/MacOS/Workstation" ]] || { t "Uygulama bulunamadı: $APP" "App not found: $APP" >&2; exit 1; }
     exec "$APP/Contents/MacOS/Workstation" --clean "$@"
     ;;

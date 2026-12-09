@@ -1,0 +1,350 @@
+import SwiftUI
+import AppKit
+
+// Tam disk taraması penceresi: arka planda tarama (ilerleme), bölüm toplamları, "En büyük kazanç",
+// öğe öğe seçim (yalnızca "güvenli" olanlar önceden seçili), toplamı gösteren onay ve öğe öğe sonuçlar.
+
+final class FullScanModel: ObservableObject {
+    @Published var report: FullScanReport?
+    @Published var scanning = false
+    @Published var cleaning = false
+    @Published var stage = ""
+    @Published var fraction: Double = 0
+    @Published var results: [FullItemResult] = []
+    @Published var confirming = false
+    @Published var expanded: Set<FullSection> = []
+    @Published var note: String?
+
+    var onScan: () -> Void = {}
+    var onCancel: () -> Void = {}
+    var onClean: () -> Void = {}
+    var onSave: () -> Void = {}
+
+    var busy: Bool { scanning || cleaning }
+
+    func toggle(_ id: String, _ on: Bool) {
+        guard var r = report, let i = r.items.firstIndex(where: { $0.id == id }), r.items[i].removable else { return }
+        r.items[i].selected = on
+        report = r
+    }
+
+    func setAll(_ s: FullSection?, safety: FullSafety?, _ on: Bool) {
+        guard var r = report else { return }
+        for i in r.items.indices where r.items[i].removable && (s == nil || r.items[i].section == s) && (safety == nil || r.items[i].safety == safety) {
+            r.items[i].selected = on
+        }
+        report = r
+    }
+
+    func resetSelection() {
+        guard var r = report else { return }
+        for i in r.items.indices { r.items[i].selected = FullRules.preselect(safety: r.items[i].safety, removal: r.items[i].removal) }
+        report = r
+    }
+}
+
+struct FullScanWindowView: View {
+    @ObservedObject var model: FullScanModel
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            FullScanHeader(model: model).padding(.horizontal, 18).padding(.top, 30).padding(.bottom, 10)
+            Divider()
+            if let r = model.report {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        FullScanSummary(model: model, report: r)
+                        if !model.results.isEmpty { FullScanResults(results: model.results) }
+                        FullScanTopGains(model: model, report: r)
+                        ForEach(FullSection.allCases, id: \.self) { s in
+                            if !r.items(in: s).isEmpty { FullScanSectionView(model: model, report: r, section: s) }
+                        }
+                        Text(L("Yollar silinmeden hemen önce yeniden denetlenir: açık dosyası olan, korunan ya da artık olmayan öğeler atlanır. Çöp Sepeti'ne taşınanlar Çöp boşaltılınca yer açar."))
+                            .font(.system(size: 10)).foregroundColor(.secondary).padding(.bottom, 8)
+                    }
+                    .padding(16)
+                }
+                Divider()
+                FullScanFooter(model: model, report: r).padding(12)
+            } else {
+                FullScanEmpty(model: model)
+            }
+        }
+        .frame(minWidth: 700, minHeight: 560)
+        .background(Color(NSColor.windowBackgroundColor))
+    }
+}
+
+private struct FullScanHeader: View {
+    @ObservedObject var model: FullScanModel
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Image(systemName: "internaldrive").font(.system(size: 20, weight: .semibold)).foregroundColor(.accentColor)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L("Tam disk taraması")).font(.system(size: 16, weight: .bold))
+                    Text(diskLine).font(.system(size: 11)).foregroundColor(.secondary)
+                }
+                Spacer()
+                if model.busy {
+                    Button(action: model.onCancel) { Label(L("Durdur"), systemImage: "stop.fill") }
+                } else {
+                    if model.report != nil {
+                        Button(action: model.onSave) { Label(L("Raporu kaydet"), systemImage: "square.and.arrow.down") }
+                    }
+                    Button(action: model.onScan) { Label(model.report == nil ? L("Tara") : L("Yeniden tara"), systemImage: "magnifyingglass") }
+                        .keyboardShortcut(.defaultAction)
+                }
+            }
+            if model.busy {
+                ProgressView(value: model.fraction).progressViewStyle(.linear)
+                Text(model.stage).font(.system(size: 11)).foregroundColor(.secondary).lineLimit(1)
+            } else if let n = model.note {
+                Text(n).font(.system(size: 11)).foregroundColor(.secondary)
+            }
+        }
+    }
+
+    var diskLine: String {
+        guard let r = model.report, let f = r.diskFree, let t = r.diskTotal else { return L("Geliştirici önbellekleri, yapay zekâ modelleri, sürüm yöneticileri, uygulama önbellekleri ve büyük bilinmeyenler.") }
+        var s = L("Boş %@ / %@", CleanerRules.formatBytes(f), CleanerRules.formatBytes(t))
+        if let p = r.purgeable, p > 1_000_000_000 { s += L(" · macOS'un kendisinin boşaltabileceği (purgeable) ≈ %@", CleanerRules.formatBytes(p)) }
+        return s
+    }
+}
+
+private struct FullScanEmpty: View {
+    @ObservedObject var model: FullScanModel
+    var body: some View {
+        VStack(spacing: 14) {
+            Spacer()
+            Image(systemName: "magnifyingglass.circle").font(.system(size: 46)).foregroundColor(.secondary)
+            Text(L("Her şeyi tara")).font(.system(size: 15, weight: .semibold))
+            Text(L("JetBrains, VS Code/Cursor, Xcode, Android, npm/pnpm/yarn, pip/conda, Cargo, Go, Homebrew, Docker, Hugging Face, Ollama, LM Studio, nvm/pyenv/rustup… ve hiçbir kurala uymayan büyük klasörler. Tarama hiçbir şey silmez."))
+                .font(.system(size: 11)).foregroundColor(.secondary).multilineTextAlignment(.center).frame(maxWidth: 480)
+            if !model.busy { Button(action: model.onScan) { Label(L("Taramayı başlat"), systemImage: "play.fill") }.controlSize(.large) }
+            Spacer()
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+private struct SafetyBadge: View {
+    let safety: FullSafety
+    var body: some View {
+        let c: Color = safety == .safe ? .green : (safety == .caution ? .orange : .gray)
+        Text(safety.label)
+            .font(.system(size: 9, weight: .semibold))
+            .padding(.horizontal, 5).padding(.vertical, 1)
+            .background(RoundedRectangle(cornerRadius: 4).fill(c.opacity(0.18)))
+            .foregroundColor(c)
+    }
+}
+
+private struct FullScanSummary: View {
+    @ObservedObject var model: FullScanModel
+    let report: FullScanReport
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 14) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L("Kaldırılabilir")).font(.system(size: 10)).foregroundColor(.secondary)
+                    Text(CleanerRules.formatBytes(report.reclaimable)).font(.system(size: 22, weight: .bold))
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L("Seçili")).font(.system(size: 10)).foregroundColor(.secondary)
+                    Text(CleanerRules.formatBytes(report.selectedBytes)).font(.system(size: 22, weight: .bold)).foregroundColor(.accentColor)
+                }
+                Spacer()
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(L("%@ dosya · %@ tarandı", report.scannedFiles, CleanerRules.formatBytes(report.scannedBytes)))
+                    Text(L("%@ sn", Int(report.duration)) + (report.cancelled ? L(" · durduruldu") : ""))
+                }
+                .font(.system(size: 10)).foregroundColor(.secondary)
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 8)], alignment: .leading, spacing: 6) {
+                ForEach(FullSection.allCases, id: \.self) { s in
+                    if report.seen(s) > 0 {
+                        HStack(spacing: 5) {
+                            Image(systemName: s.icon).frame(width: 14)
+                            Text(s.title).lineLimit(1)
+                            Spacer(minLength: 2)
+                            Text(CleanerRules.formatBytes(s == .unknown ? report.seen(s) : report.total(s))).fontWeight(.semibold)
+                        }
+                        .font(.system(size: 10))
+                        .padding(6)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.05)))
+                    }
+                }
+            }
+            HStack(spacing: 10) {
+                SafetyBadge(safety: .safe); Text(L("önceden seçili, yeniden oluşur")).font(.system(size: 10)).foregroundColor(.secondary)
+                SafetyBadge(safety: .caution); Text(L("silinebilir ama emin ol")).font(.system(size: 10)).foregroundColor(.secondary)
+                SafetyBadge(safety: .suggest); Text(L("öneri / yalnızca rapor")).font(.system(size: 10)).foregroundColor(.secondary)
+            }
+            if !report.denied.isEmpty {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "lock.shield").foregroundColor(.orange)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(L("%@ klasöre erişilemedi; boyutları eksik olabilir.", report.denied.count)).font(.system(size: 11, weight: .semibold))
+                        Text(report.denied.prefix(4).map { PathGuard.display($0, home: report.home) }.joined(separator: " · ")).font(.system(size: 10)).foregroundColor(.secondary).lineLimit(2)
+                        if report.needsFullDiskAccess {
+                            Button(L("Tam Disk Erişimi ver…")) {
+                                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
+                            }.controlSize(.small)
+                        }
+                    }
+                }
+                .padding(8).background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.08)))
+            }
+            ForEach(report.notes, id: \.self) { n in Text("• " + n).font(.system(size: 10)).foregroundColor(.secondary) }
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.04)))
+    }
+}
+
+private struct FullScanTopGains: View {
+    @ObservedObject var model: FullScanModel
+    let report: FullScanReport
+    var body: some View {
+        let top = report.topGains(12)
+        return VStack(alignment: .leading, spacing: 6) {
+            Label(L("En büyük kazanç"), systemImage: "chart.bar.fill").font(.system(size: 13, weight: .semibold))
+            ForEach(top) { it in
+                HStack(spacing: 8) {
+                    Toggle("", isOn: Binding(get: { it.selected }, set: { model.toggle(it.id, $0) })).labelsHidden().toggleStyle(.checkbox)
+                    Text(CleanerRules.formatBytes(it.bytes)).font(.system(size: 11, weight: .semibold).monospacedDigit()).frame(width: 70, alignment: .trailing)
+                    SafetyBadge(safety: it.safety)
+                    Text("\(it.group): \(it.title)").font(.system(size: 11)).lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    Text(it.section.title).font(.system(size: 9)).foregroundColor(.secondary).lineLimit(1)
+                }
+            }
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.04)))
+    }
+}
+
+private struct FullScanSectionView: View {
+    @ObservedObject var model: FullScanModel
+    let report: FullScanReport
+    let section: FullSection
+    var body: some View {
+        let list = report.items(in: section)
+        let open = model.expanded.contains(section)
+        return VStack(alignment: .leading, spacing: 6) {
+            Button(action: { if open { model.expanded.remove(section) } else { model.expanded.insert(section) } }) {
+                HStack(spacing: 8) {
+                    Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 10, weight: .bold)).frame(width: 12)
+                    Image(systemName: section.icon).frame(width: 16)
+                    Text(section.title).font(.system(size: 13, weight: .semibold))
+                    Text(L("%@ öğe", list.count)).font(.system(size: 10)).foregroundColor(.secondary)
+                    Spacer()
+                    Text(CleanerRules.formatBytes(section == .unknown ? report.seen(section) : report.total(section))).font(.system(size: 12, weight: .semibold).monospacedDigit())
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if open {
+                HStack(spacing: 8) {
+                    Button(L("Güvenlileri seç")) { model.setAll(section, safety: .safe, true) }
+                    Button(L("Tümünü bırak")) { model.setAll(section, safety: nil, false) }
+                }
+                .controlSize(.small)
+                ForEach(list) { it in FullItemRow(model: model, item: it, home: report.home) }
+            }
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.04)))
+    }
+}
+
+private struct FullItemRow: View {
+    @ObservedObject var model: FullScanModel
+    let item: FullItem
+    let home: String
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Toggle("", isOn: Binding(get: { item.selected }, set: { model.toggle(item.id, $0) }))
+                .labelsHidden().toggleStyle(.checkbox).disabled(!item.removable || model.busy)
+                .help(item.removable ? "" : L("Yalnızca rapor: buradan silinmez"))
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(CleanerRules.formatBytes(item.bytes)).font(.system(size: 11, weight: .semibold).monospacedDigit()).frame(width: 64, alignment: .leading)
+                    SafetyBadge(safety: item.safety)
+                    Text(item.group == item.title ? item.title : "\(item.group) · \(item.title)").font(.system(size: 11, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 4)
+                    if let d = item.lastUsed { Text(L("son: %@", CleanerRules.ageText(d))).font(.system(size: 9)).foregroundColor(.secondary) }
+                    if let p = item.allPaths.first {
+                        Button(action: { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: p)]) }) { Image(systemName: "magnifyingglass") }
+                            .buttonStyle(.borderless).help(L("Finder'da göster"))
+                    }
+                }
+                if let p = item.path {
+                    Text(PathGuard.display(p, home: home)).font(.system(size: 9, design: .monospaced)).foregroundColor(.secondary).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                } else if item.paths.count > 1 {
+                    Text(L("%@ klasör", item.paths.count) + " · " + PathGuard.display((item.paths[0] as NSString).deletingLastPathComponent, home: home))
+                        .font(.system(size: 9, design: .monospaced)).foregroundColor(.secondary).lineLimit(1).truncationMode(.middle)
+                }
+                Text(item.explain + (item.note.isEmpty ? "" : " — " + item.note))
+                    .font(.system(size: 10)).foregroundColor(item.note.contains(L("kullanmıyorsun")) ? .orange : .secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.vertical, 3)
+    }
+}
+
+private struct FullScanResults: View {
+    let results: [FullItemResult]
+    var body: some View {
+        let freed = results.filter { $0.status == .trashed || $0.status == .command }.reduce(Int64(0)) { $0 + $1.bytes }
+        return VStack(alignment: .leading, spacing: 4) {
+            Label(L("Sonuç: %@ açıldı/Çöp'e taşındı", CleanerRules.formatBytes(freed)), systemImage: "checkmark.seal.fill")
+                .font(.system(size: 13, weight: .semibold)).foregroundColor(.green)
+            ForEach(results) { r in
+                HStack(spacing: 6) {
+                    Image(systemName: icon(r.status)).foregroundColor(color(r.status)).frame(width: 14)
+                    Text(CleanerRules.formatBytes(r.bytes)).font(.system(size: 10).monospacedDigit()).frame(width: 60, alignment: .trailing)
+                    Text(r.title).font(.system(size: 10)).lineLimit(1)
+                    if !r.message.isEmpty { Text(r.message).font(.system(size: 9)).foregroundColor(.secondary).lineLimit(1).truncationMode(.middle) }
+                }
+            }
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.green.opacity(0.06)))
+    }
+    func icon(_ s: FullItemResult.Status) -> String {
+        switch s { case .trashed: return "trash"; case .command: return "gearshape"; case .skipped: return "minus.circle"; case .failed: return "xmark.octagon" }
+    }
+    func color(_ s: FullItemResult.Status) -> Color {
+        switch s { case .trashed, .command: return .green; case .skipped: return .secondary; case .failed: return .red }
+    }
+}
+
+private struct FullScanFooter: View {
+    @ObservedObject var model: FullScanModel
+    let report: FullScanReport
+    var body: some View {
+        let sel = report.selectedItems
+        let risky = sel.filter { $0.safety != .safe }.count
+        return HStack(spacing: 10) {
+            if model.confirming {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundColor(.orange)
+                Text(L("%@ öğe, toplam %@ temizlensin mi?", sel.count, CleanerRules.formatBytes(report.selectedBytes))
+                     + (risky > 0 ? L(" (%@ tanesi güvenli değil)", risky) : ""))
+                    .font(.system(size: 12, weight: .semibold))
+                Spacer()
+                Button(L("Vazgeç")) { model.confirming = false }
+                Button(L("Evet, temizle")) { model.confirming = false; model.onClean() }.keyboardShortcut(.defaultAction)
+            } else {
+                Button(L("Seçimi sıfırla")) { model.resetSelection() }.disabled(model.busy)
+                Spacer()
+                Text(L("Seçili: %@ · %@ öğe", CleanerRules.formatBytes(report.selectedBytes), sel.count)).font(.system(size: 11)).foregroundColor(.secondary)
+                Button(action: { model.confirming = true }) { Label(L("Seçilenleri temizle"), systemImage: "sparkles") }
+                    .disabled(sel.isEmpty || model.busy).controlSize(.large)
+            }
+        }
+    }
+}

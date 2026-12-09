@@ -171,6 +171,7 @@ Tools › **Uygulamalar** kartı ayrı bir **Uygulama Kaldırıcı** penceresi a
 | Uyanık tut | `workstation://keepawake/on` · `/off` · `/3h` | `workstation keepawake 90m` |
 | Disk taraması | `workstation://clean/scan` | `workstation clean --dry-run` |
 | Otomatik temizlik | `workstation://clean/auto` | `workstation clean --auto` |
+| Tam disk taraması | `workstation://clean/full` | `workstation clean --full` (`--save`, `--json`, `--out f.json`) |
 | Seçilenleri temizle | — | `workstation clean --yes` |
 | Durum / günlük | — | `workstation status` · `workstation log` |
 | Bağlantı durumu | `workstation://` yok | `workstation connection` (ya da `workstation status -v`): Ekran Paylaşımı izleyicisi, Tailscale düğüm adı, süre, yol (doğrudan / röle) ve gecikme |
@@ -263,7 +264,7 @@ Tests/run-tests.sh                 # çekirdek testleri (macOS ya da Linux)
 - **Yeni sürüm yayınlamak:** `VERSION`'ı artır, `scripts/version.sh sync` çalıştır, commit'le, sonra
 
   ```bash
-  git tag v1.9.17 && git push origin v1.9.17
+  git tag v1.9.18 && git push origin v1.9.18
   ```
 
   GitHub Actions ([`release.yml`](.github/workflows/release.yml)) testleri çalıştırır, evrensel derler ve sürüme `Workstation-<sürüm>.dmg`, `.zip`, `SHA256SUMS.txt` ve `latest.json` ekler. Sürüm adında `-` varsa (ör. `v1.9.0-beta.1`) beta olarak yayınlanır.
@@ -317,3 +318,14 @@ curl -fsSL https://raw.githubusercontent.com/Tolgahan0/Workstation/main/scripts/
 ```
 
 Aynı komut kısayolları da yeniler. Atlamak için `WORKSTATION_NO_CLIP=1`, kaldırmak için `WORKSTATION_CLIP_UNINSTALL=1` ortam değişkeniyle çalıştır. Mini'de ek bir şey gerekmez (uygulama güncellenince köprü kendiliğinden açılır); Bağlantı kartında **Pano köprüsü** anahtarı ve durum satırı vardır.
+
+## Tam disk taraması, günlük ve belge dosyaları (1.9.18)
+
+**Disk › Tam tarama** (ya da `workstation clean --full`) tüm ev klasörünü tarar: Xcode DerivedData ve simülatörler, Go/npm/pnpm/CocoaPods/Gradle önbellekleri, proje `node_modules`/`build` klasörleri, yapay zekâ modelleri, uygulama artıkları. 1.9.18 ile iki grup daha eklendi:
+
+- **Günlük dosyaları:** `.log` dosyaları ve Finder türü "Günlük Dosyası" olanlar. Yalnızca `~/Library/Logs` gibi uygulama/sistem günlük klasörlerindekiler **güvenli** sayılır; son 24 saatte yazılanlar, Workstation'ın kendi günlüğü ve proje klasörlerindeki günlükler **dikkat** olarak gelir ve önceden seçilmez.
+- **Belgeler (PDF, Word, Pages, Keynote, RTF, Excel…):** Belgeler, Masaüstü ve İndirilenler'deki 2 MB üzeri belgeler ile adında "logics" geçen her dosya. Belgeler **asla önceden seçilmez** (son 6 ayda açıldıysa "dikkat", değilse "sadece öneri"); boyut ve son açılma tarihi gösterilir, silme yalnızca onaydan sonra **Çöp Sepeti'ne** yapılır.
+
+Tarama hiçbir şeyi silmez; `workstation clean --full --save` raporu Masaüstü'ne kaydeder.
+
+**Ekranlar:** BetterDisplay Pro'nun süresi dolduğunda (CLI "Pro required" der) Workstation bunu fark eder ve HP'yi macOS'un kendi yöntemiyle kapatır; kapatma sonrası oluşabilecek aynalamayı geri alır ve başarısız kapatmaları 10 dakika boyunca tekrar denemez.

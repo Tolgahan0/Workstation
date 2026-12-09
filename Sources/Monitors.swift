@@ -85,6 +85,7 @@ final class MonitorManager {
     private var softwareDimmed: Set<UInt32> = []
     private var readAttempted: Set<String> = []
     private var correctionTimes: [Date] = []
+    private var disableBackoff = DisableBackoff()
     /// Bu oturumda DDC geri okuma doğrulaması yapılmış monitörler.
     private var ddcVerified: Set<String> = []
 
@@ -487,6 +488,17 @@ final class MonitorManager {
             }
         }
 
+        if !quick && !toDisable.isEmpty {
+            let now = Date()
+            stateLock.lock()
+            let held = toDisable.filter { disableBackoff.shouldSkip($0.key, now: now) }
+            stateLock.unlock()
+            if !held.isEmpty {
+                Log.info("Uzlaştırma: \(held.map { $0.record.name }) kısa süre önce kapatılamadı; 10 dk yeniden denenmeyecek")
+                toDisable.removeAll { d in held.contains { $0.key == d.key } }
+            }
+        }
+
         if !toEnable.isEmpty || !toDisable.isEmpty {
             let now = Date()
             stateLock.lock()
@@ -501,7 +513,13 @@ final class MonitorManager {
             logStates(L("uzlaştırma öncesi"), list)
             Log.info("Uzlaştırma (\(mode.rawValue)): aç=\(toEnable.map { $0.record.name }) kapat=\(toDisable.map { $0.record.name })")
             if !toEnable.isEmpty { physical.enable(toEnable.map { $0.record }) }
-            if !toDisable.isEmpty { physical.disable(toDisable.map { $0.record }) }
+            if !toDisable.isEmpty {
+                physical.disable(toDisable.map { $0.record })
+                let after = Date()
+                stateLock.lock()
+                for m in toDisable { disableBackoff.record(m.key, failed: physical.isActive(m.record.id), now: after) }
+                stateLock.unlock()
+            }
         }
 
         if applyBrightness && mode == .desktop {

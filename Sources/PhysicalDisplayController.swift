@@ -64,6 +64,9 @@ final class PhysicalDisplayController {
     /// başaramadığı ekranlar için sistem API'sine (CGSConfigureDisplayEnabled) düşülür.
     /// Dönüş: BAŞARILAMAYAN kayıtlar.
     var externalSwitch: (([PhysicalDisplayRecord], Bool) -> [PhysicalDisplayRecord])?
+    /// Harici arka uç fiziksel monitörleri hiç kesemiyor mu (ör. BetterDisplay Pro süresi doldu → "Pro required").
+    /// O zaman kapatma için sistem API'si kullanılır (aynalama denetimiyle), yoksa monitör hiç kapanmıyordu.
+    var externalUnavailable: () -> Bool = { false }
     /// Son kullanılan arka uç (günlük/ayarlar için).
     private(set) var lastBackend = "—"
 
@@ -316,17 +319,33 @@ final class PhysicalDisplayController {
         guard Self.isAvailable else { return false }
         // BetterDisplay kapatamadıysa sistem API'siyle KAPATMA denenmez: bazı kurulumlarda (macOS 26, HDMI)
         // CGSConfigureDisplayEnabled kapalı monitörleri geri getirip hepsini aynalıyor. Açma için yedek kalır.
-        if !enabled && externalSwitch != nil && !defaults.bool(forKey: "systemDisableFallback") {
+        // İstisna: BetterDisplay fiziksel monitörleri hiç kesemiyorsa (Pro yok) o riskli bileşim de yoktur
+        // (BetterDisplay'in kestiği monitör kalmaz); kapatma sistem API'siyle yapılır ve aynalama denetlenir.
+        let externalDown = externalSwitch != nil && externalUnavailable()
+        if !enabled && externalSwitch != nil && !externalDown && !defaults.bool(forKey: "systemDisableFallback") {
             Log.warn("Sistem API'siyle kapatma atlandı (güvenli değil): \(remaining.map { $0.label }.joined(separator: ", "))")
             return false
         }
         if enabled { return false } // sistem API'siyle açma yukarıda denendi
         lastBackend = Self.apiDescription
+        let mirroredBefore = Set(activeDisplayIDs().filter { CGDisplayIsInMirrorSet($0) > 0 })
         var ok = configure(remaining.map { $0.id }, enabled: enabled)
         if !ok && remaining.count > 1 {
             ok = remaining.map { configure([$0.id], enabled: enabled) }.allSatisfy { $0 }
         }
+        undoNewMirroring(before: mirroredBefore)
         return ok
+    }
+
+    /// Kapatmadan sonra macOS'un kendiliğinden kurduğu aynalamayı geri alır (eski bir macOS/HDMI hatası).
+    private func undoNewMirroring(before: Set<CGDirectDisplayID>) {
+        let fresh = activeDisplayIDs().filter { CGDisplayIsInMirrorSet($0) > 0 && !before.contains($0) }
+        guard !fresh.isEmpty else { return }
+        Log.warn("Kapatma sonrası beklenmeyen aynalama: \(fresh.map { String($0) }.joined(separator: ", ")) → geri alınıyor")
+        var config: CGDisplayConfigRef?
+        guard CGBeginDisplayConfiguration(&config) == .success, let cfg = config else { return }
+        for id in fresh { _ = CGConfigureDisplayMirrorOfDisplay(cfg, id, kCGNullDirectDisplay) }
+        if CGCompleteDisplayConfiguration(cfg, configureOption) != .success { CGCancelDisplayConfiguration(cfg) }
     }
 
     /// Verilen fiziksel ekranları devre dışı bırakır ve yeniden açılabilmeleri için hatırlar.
@@ -449,6 +468,7 @@ final class PhysicalDisplayController {
     static var isAvailable: Bool { false }
     static var apiDescription: String { L("yok") }
     var externalSwitch: (([PhysicalDisplayRecord], Bool) -> [PhysicalDisplayRecord])?
+    var externalUnavailable: () -> Bool = { false }
     var lastBackend: String { "—" }
     func physicalDisplays(excludedIDs: Set<UInt32>, excludedNames: [String], activeOnly: Bool) -> [PhysicalDisplayRecord] { [] }
     func rememberVirtualHardware(named virtualName: String, ids: Set<UInt32>) {}

@@ -483,8 +483,10 @@ final class DisplayManager {
                 guard let self = self else { return records }
                 return self.switchViaBetterDisplay(records, on: on)
             }
+            physical.externalUnavailable = { [weak self] in self?.betterDisplayConnectUnavailable ?? false }
         } else {
             physical.externalSwitch = nil
+            physical.externalUnavailable = { false }
         }
     }
 
@@ -533,6 +535,8 @@ final class DisplayManager {
     /// BetterDisplay ile yalnızca verilen monitörleri bağla/kes. Her adım günlüğe yazılır.
     /// - Returns: başarısız olan kayıtlar.
     func switchViaBetterDisplay(_ records: [PhysicalDisplayRecord], on: Bool) -> [PhysicalDisplayRecord] {
+        // Pro yokken her denemede "Failed." almak yerine doğrudan macOS yoluna düşülür (30 dk'da bir yeniden denenir).
+        if betterDisplayConnectUnavailable { return records }
         ensureBetterDisplayRunning()
         let list = listAll()
         var failed: [PhysicalDisplayRecord] = []
@@ -562,7 +566,25 @@ final class DisplayManager {
             sw.lap(ok ? "tamam" : "başarısız")
             if !ok { lock.lock(); failed.append(r); lock.unlock() }
         }
+        if !failed.isEmpty, let tag = jobs.first(where: { j in failed.contains { $0.id == j.0.id } })?.1 {
+            let probe = cli(["get", "-tagID=\(tag)", "-hdr"], timeout: 4, logFailure: false)
+            if BetterDisplayLicense.indicatesProMissing(probe.stdout + "\n" + probe.stderr) {
+                stateLockBD.lock(); let first = proMissingAt == nil; proMissingAt = Date(); stateLockBD.unlock()
+                if first {
+                    Log.warn("BetterDisplay Pro etkin değil (deneme/lisans bitti): monitör bağlama/kesme \"Pro required\" ile reddediliyor → monitörler macOS'un kendi yöntemiyle açılıp kapatılacak.")
+                }
+            }
+        }
         return failed
+    }
+
+    /// BetterDisplay Pro yok → fiziksel monitör `connected` işlemleri çalışmaz. 30 dk sonra yeniden denenir.
+    private let stateLockBD = NSLock()
+    private var proMissingAt: Date?
+    var betterDisplayConnectUnavailable: Bool {
+        stateLockBD.lock(); defer { stateLockBD.unlock() }
+        guard let t = proMissingAt else { return false }
+        return Date().timeIntervalSince(t) < BetterDisplayLicense.recheckInterval
     }
 
     /// Fiziksel sayılmaması gereken ekran adları (sanal ekran, dummy ve kullanıcı listesi).

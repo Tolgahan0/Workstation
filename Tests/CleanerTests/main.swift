@@ -970,6 +970,95 @@ do {
     check(!cs.helperActive(now: now), "yardımcı 15 sn sessizse canlı değil")
 }
 
+// MARK: Ekran sağlığı, güncelleme yeniden denemesi
+do {
+    check(BetterDisplayLicense.indicatesProMissing("Failed. Pro required.\n"), "BetterDisplay: Pro gerekli algılanır")
+    check(!BetterDisplayLicense.indicatesProMissing("Failed."), "BetterDisplay: düz Failed Pro sayılmaz")
+    check(!BetterDisplayLicense.indicatesProMissing("on"), "BetterDisplay: normal yanıt")
+    var b = DisableBackoff()
+    let t0 = Date()
+    check(!b.shouldSkip("hp", now: t0), "geri çekilme: başta yok")
+    b.record("hp", failed: true, now: t0)
+    check(b.shouldSkip("hp", now: t0.addingTimeInterval(60)), "geri çekilme: başarısızlıktan 1 dk sonra atlanır")
+    check(!b.shouldSkip("hp", now: t0.addingTimeInterval(601)), "geri çekilme: 10 dk sonra yeniden denenir")
+    check(!b.shouldSkip("ody", now: t0.addingTimeInterval(60)), "geri çekilme: başka monitörü etkilemez")
+    b.record("hp", failed: false, now: t0.addingTimeInterval(70))
+    check(!b.shouldSkip("hp", now: t0.addingTimeInterval(80)), "geri çekilme: başarı temizler")
+    check(UpdatePolicy.retryDelay(failures: 0) == 900, "güncelleme: başarıdan sonra 15 dk")
+    check(UpdatePolicy.retryDelay(failures: 1) == 120 && UpdatePolicy.retryDelay(failures: 2) == 240 && UpdatePolicy.retryDelay(failures: 3) == 480, "güncelleme: hata sonrası 2/4/8 dk")
+    check(UpdatePolicy.retryDelay(failures: 4) == 900 && UpdatePolicy.retryDelay(failures: 50) == 900, "güncelleme: en çok 15 dk")
+    check(SemVer("1.9.18")! > SemVer("1.9.17")! && SemVer("1.9.10")! > SemVer("1.9.9")! && SemVer("1.10.0")! > SemVer("1.9.99")!, "sürüm karşılaştırma: sayısal")
+    check(!(SemVer("1.9.17")! > SemVer("1.9.17")!), "sürüm karşılaştırma: eşit yeni değil")
+    let relJSON = #"[{"tag_name":"v1.9.18","draft":false,"prerelease":false,"assets":[]},{"tag_name":"v1.9.17","draft":false,"prerelease":false,"assets":[]}]"#
+    let rels = (try? JSONDecoder().decode([GitHubRelease].self, from: Data(relJSON.utf8))) ?? []
+    check(UpdatePolicy.pick(rels, current: SemVer("1.9.17")!, beta: true)?.tag_name == "v1.9.18", "güncelleme: 1.9.17 kuruluyken 1.9.18 bulunur")
+    check(UpdatePolicy.pick(rels, current: SemVer("1.9.18")!, beta: true) == nil, "güncelleme: 1.9.18 kuruluyken aday yok")
+}
+
+// MARK: Tam tarama: günlük ve belge dosyaları
+do {
+    check(FullRules.isLogName("server.log") && FullRules.isLogName("app.log.1") && FullRules.isLogName("x.log.gz") && FullRules.isLogName("a.log.2024-01-02"), "günlük adları")
+    check(!FullRules.isLogName("catalog") && !FullRules.isLogName("log.txt") && !FullRules.isLogName("blog.md"), "günlük olmayan adlar")
+    check(FullRules.classify(name: "Rapor.PDF") == .document("PDF") && FullRules.classify(name: "cv.docx") == .document("Word")
+          && FullRules.classify(name: "a.pages") == .document("Pages") && FullRules.classify(name: "n.rtf") == .document("RTF"), "belge uzantıları")
+    check(FullRules.classify(name: "veri.bin", kind: "Document") == .document("Diğer belgeler"), "Finder türü: Document")
+    check(FullRules.classify(name: "x.out", kind: "Log File") == .log, "Finder türü: Log File")
+    check(FullRules.classify(name: "film.mov", kind: "QuickTime movie") == nil, "film belge değil")
+    check(FullRules.classify(name: "Logics-plan.key") == .document("\"logics\"") && FullRules.classify(name: "logics.log") == .log, "logics adı")
+    let hm = "/Users/u"
+    check(FullRules.isAppLogLocation(hm + "/Library/Logs/Foo/a.log", home: hm), "uygulama günlük klasörü")
+    check(FullRules.isAppLogLocation(hm + "/Library/Application Support/Foo/logs/a.log", home: hm), "Application Support/…/logs")
+    check(!FullRules.isAppLogLocation(hm + "/Projects/p/logs/a.log", home: hm), "proje günlükleri uygulama günlüğü değil")
+    let now0 = Date()
+    check(FullRules.logSafety(path: hm + "/Library/Logs/Foo", home: hm, modified: now0.addingTimeInterval(-3 * 86400), now: now0) == .safe, "eski uygulama günlüğü güvenli")
+    check(FullRules.logSafety(path: hm + "/Library/Logs/Foo", home: hm, modified: now0.addingTimeInterval(-600), now: now0) == .caution, "etkin günlük dikkat")
+    check(FullRules.logSafety(path: hm + "/Library/Logs/Workstation.log", home: hm, modified: nil, now: now0) == .caution, "kendi günlüğümüz güvenli değil")
+    check(FullRules.logSafety(path: hm + "/Projects/p/server.log", home: hm, modified: nil, now: now0) == .caution, "proje günlüğü dikkat")
+    check(FullRules.documentSafety(lastOpened: now0.addingTimeInterval(-10 * 86400), now: now0) == .caution, "yakında açılan belge dikkat")
+    check(FullRules.documentSafety(lastOpened: now0.addingTimeInterval(-400 * 86400), now: now0) == .suggest, "eski belge sadece öneri")
+    check(FullRules.kindCheckAllowed(path: hm + "/Documents/scan", home: hm), "Finder türü: Belgeler klasöründe bakılır")
+    check(!FullRules.kindCheckAllowed(path: hm + "/proj/.code-review-graph/graph.db", home: hm), "Finder türü: proje verisi sayılmaz")
+    check(!FullRules.kindCheckAllowed(path: hm + "/Documents/x/.cache/blob", home: hm) && !FullRules.kindCheckAllowed(path: hm + "/Desktop/a.db", home: hm), "Finder türü: gizli klasör ve .db sayılmaz")
+    check(FullRules.isDataStorePath("/u/Library/Application Support/x/IndexedDB/a.indexeddb.leveldb/000007.log") && FullRules.isDataStorePath("/u/Documents/w/GPUCache/data_3") && !FullRules.isDataStorePath("/u/Documents/rapor.pdf"), "veritabanı/önbellek dosyaları ayıklanır")
+    check(!FullRules.preselect(safety: .caution, removal: .trash) && !FullRules.preselect(safety: .suggest, removal: .trash), "belgeler asla önceden seçilmez")
+
+    // Sahte ev klasöründe uçtan uca (hiçbir şey silinmez)
+    let h2 = tmp + "/fullhome"
+    func w2(_ rel: String, size: Int, mtime: Date? = nil) {
+        let p = h2 + "/" + rel
+        try! fm.createDirectory(atPath: (p as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        _ = fm.createFile(atPath: p, contents: Data(repeating: 7, count: size))
+        if let m = mtime { try? fm.setAttributes([.modificationDate: m], ofItemAtPath: p) }
+    }
+    let oldD = Date().addingTimeInterval(-30 * 86400)
+    w2("Library/Logs/FooApp/foo.log", size: 2_000_000, mtime: oldD)
+    try? fm.setAttributes([.modificationDate: oldD], ofItemAtPath: h2 + "/Library/Logs/FooApp")
+    w2("Library/Logs/Workstation.log", size: 2_000_000, mtime: oldD)
+    w2("Projects/p/server.log", size: 1_500_000, mtime: oldD)
+    w2("Projects/p/node_modules/x/debug.log", size: 3_000_000, mtime: oldD)
+    w2("Documents/rapor.pdf", size: 11_000_000, mtime: oldD)
+    w2("Documents/kucuk.pdf", size: 50_000, mtime: oldD)
+    w2("Documents/logics-notlar.txt", size: 10, mtime: oldD)
+    w2("Documents/Logics Studio/plan.md", size: 100, mtime: oldD)
+    let sc = FullScanner(home: h2)
+    sc.runTools = false; sc.scanSystemPaths = false
+    let rep = sc.scan()
+    let logsItems = rep.items(in: .logs), docItems = rep.items(in: .documents)
+    let foo = logsItems.first { $0.path?.hasSuffix("/Library/Logs/FooApp") == true }
+    check(foo?.safety == .safe && foo?.selected == true, "tam tarama: uygulama günlük klasörü güvenli ve seçili")
+    check(!rep.items.contains { $0.path?.hasSuffix("Workstation.log") == true && $0.selected }, "tam tarama: Workstation günlüğü seçilmez")
+    let srv = logsItems.first { $0.path?.hasSuffix("Projects/p/server.log") == true }
+    check(srv?.safety == .caution && srv?.selected == false, "tam tarama: proje .log dikkat, seçili değil")
+    check(!rep.items.contains { $0.path?.contains("node_modules/x/debug.log") == true && $0.section == .logs }, "tam tarama: node_modules içi ayrı listelenmez")
+    let pdf = docItems.first { $0.path?.hasSuffix("Documents/rapor.pdf") == true }
+    check(pdf != nil && pdf?.group == "PDF" && pdf?.selected == false && pdf?.removal == .trash, "tam tarama: büyük PDF belge olarak, seçili değil, Çöp'e")
+    check(!docItems.contains { $0.path?.hasSuffix("kucuk.pdf") == true }, "tam tarama: küçük belge listelenmez")
+    check(docItems.contains { $0.path?.hasSuffix("logics-notlar.txt") == true && $0.group == "\"logics\"" && !$0.selected }, "tam tarama: logics adlı küçük dosya da listelenir")
+    check(docItems.contains { $0.path?.hasSuffix("Logics Studio") == true && $0.nested && $0.removal == .none }, "tam tarama: logics klasörü yalnızca bilgi")
+    check(rep.items.filter { $0.section == .documents }.allSatisfy { !$0.selected }, "tam tarama: hiçbir belge seçili değil")
+    check(fm.fileExists(atPath: h2 + "/Documents/rapor.pdf") && fm.fileExists(atPath: h2 + "/Library/Logs/FooApp/foo.log"), "tam tarama: tarama hiçbir şey silmez")
+}
+
 // MARK: Dil
 do {
     check(L10n.isTurkish, "test ortamı Türkçe")

@@ -6,6 +6,7 @@ import AppKit
 final class CleanerModel: ObservableObject {
     @Published var settings = CleanerSettings.load()
     @Published var report: ScanReport?
+    var onOpenFullScan: () -> Void = {}
     @Published var scanning = false
     @Published var cleaning = false
     @Published var stage = ""
@@ -251,6 +252,7 @@ private struct DiskCardButtons: View {
                 SmallButton(title: L("Ayrıntılar"), icon: "list.bullet", prominent: false) { cleaner.onOpenPage() }
             }
             Spacer()
+            SmallButton(title: L("Tam tarama"), icon: "internaldrive", prominent: false) { cleaner.onOpenFullScan() }
         }
     }
 }

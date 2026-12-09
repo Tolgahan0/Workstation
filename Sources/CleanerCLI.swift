@@ -43,6 +43,7 @@ enum CleanerCLI {
     }
 
     static func run(_ args: [String]) -> Int32 {
+        if args.contains("--full") { return FullScanCLI.run(args) }
         let m = mode(from: args)
         let verbose = args.contains("--verbose") || args.contains("-v")
         let settings = CleanerSettings.load()

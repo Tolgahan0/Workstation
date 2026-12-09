@@ -109,6 +109,13 @@ enum UpdatePolicy {
         return now.timeIntervalSince(l) > panelOpenMinAge
     }
 
+    /// Kontrol başarısızsa (çevrimdışı, GitHub sınırı) 15 dk beklenmez: 2, 4, 8 dk… en çok 15 dk sonra yeniden denenir.
+    /// (9 Aralık'ta internet 3 saat kesikti; bağlantı dönünce ilk kontrol 15 dk'ya kadar gecikebiliyordu.)
+    static func retryDelay(failures: Int) -> TimeInterval {
+        guard failures > 0 else { return checkInterval }
+        return min(checkInterval, 120 * pow(2, Double(min(failures, 10) - 1)))
+    }
+
     /// Aynı sürüm için yalnızca bir kez bildirim.
     static func shouldNotify(version: String, lastNotified: String?) -> Bool { version != lastNotified }
 
