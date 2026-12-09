@@ -264,7 +264,7 @@ Tests/run-tests.sh                 # çekirdek testleri (macOS ya da Linux)
 - **Yeni sürüm yayınlamak:** `VERSION`'ı artır, `scripts/version.sh sync` çalıştır, commit'le, sonra
 
   ```bash
-  git tag v1.9.18 && git push origin v1.9.18
+  git tag v1.9.19 && git push origin v1.9.19
   ```
 
   GitHub Actions ([`release.yml`](.github/workflows/release.yml)) testleri çalıştırır, evrensel derler ve sürüme `Workstation-<sürüm>.dmg`, `.zip`, `SHA256SUMS.txt` ve `latest.json` ekler. Sürüm adında `-` varsa (ör. `v1.9.0-beta.1`) beta olarak yayınlanır.
@@ -329,3 +329,7 @@ Aynı komut kısayolları da yeniler. Atlamak için `WORKSTATION_NO_CLIP=1`, kal
 Tarama hiçbir şeyi silmez; `workstation clean --full --save` raporu Masaüstü'ne kaydeder.
 
 **Ekranlar:** BetterDisplay Pro'nun süresi dolduğunda (CLI "Pro required" der) Workstation bunu fark eder ve HP'yi macOS'un kendi yöntemiyle kapatır; kapatma sonrası oluşabilecek aynalamayı geri alır ve başarısız kapatmaları 10 dakika boyunca tekrar denemez.
+
+## Disk kartı düğmeleri (1.9.19)
+
+Tools › Disk temizleyici kartındaki düğme satırı (Tara · Temizle · Ayrıntılar · Tam tarama) 1.9.18'de kartın sağ kenarından taşıyordu. Artık dört düğme sığmazsa **Tam tarama** sağa hizalı ikinci satıra iner; iki düğmeli durumlarda (henüz tarama yokken) tek satır kalır. "Tam tarama" düğmesinin İngilizce karşılığı da eklendi ("Full scan").

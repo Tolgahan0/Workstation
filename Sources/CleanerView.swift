@@ -232,27 +232,48 @@ private struct CleanerProgressRow: View {
     }
 }
 
-private struct DiskCardButtons: View {
+struct DiskCardButtons: View {
     @ObservedObject var cleaner: CleanerModel
-    var body: some View {
-        HStack(spacing: 8) {
-            if cleaner.busy {
-                SmallButton(title: L("Durdur"), icon: "stop.fill", prominent: false) { cleaner.onCancel() }
-            } else {
-                SmallButton(title: L("Tara"), icon: "magnifyingglass", prominent: cleaner.report == nil) { cleaner.onScan() }
-            }
-            if let r = cleaner.report, !cleaner.busy {
-                if r.selectedBytes > 0 || !r.selectedItems.isEmpty {
-                    // Tek adım: onay kutusu doğrudan açılır (eskiden önce sayfaya gidip ayrıca "Temizle"ye basmak gerekiyordu).
-                    SmallButton(title: L("Temizle"), icon: "sparkles", prominent: true) {
-                        cleaner.confirming = true
-                        cleaner.onOpenPage()
-                    }
+
+    /// Soldaki günlük işlemler (Tara/Durdur, Temizle, Ayrıntılar).
+    @ViewBuilder private var leading: some View {
+        if cleaner.busy {
+            SmallButton(title: L("Durdur"), icon: "stop.fill", prominent: false) { cleaner.onCancel() }
+        } else {
+            SmallButton(title: L("Tara"), icon: "magnifyingglass", prominent: cleaner.report == nil) { cleaner.onScan() }
+        }
+        if let r = cleaner.report, !cleaner.busy {
+            if r.selectedBytes > 0 || !r.selectedItems.isEmpty {
+                // Tek adım: onay kutusu doğrudan açılır (eskiden önce sayfaya gidip ayrıca "Temizle"ye basmak gerekiyordu).
+                SmallButton(title: L("Temizle"), icon: "sparkles", prominent: true) {
+                    cleaner.confirming = true
+                    cleaner.onOpenPage()
                 }
-                SmallButton(title: L("Ayrıntılar"), icon: "list.bullet", prominent: false) { cleaner.onOpenPage() }
             }
-            Spacer()
-            SmallButton(title: L("Tam tarama"), icon: "internaldrive", prominent: false) { cleaner.onOpenFullScan() }
+            SmallButton(title: L("Ayrıntılar"), icon: "list.bullet", prominent: false) { cleaner.onOpenPage() }
+        }
+    }
+
+    private var fullScan: some View {
+        SmallButton(title: L("Tam tarama"), icon: "internaldrive", prominent: false) { cleaner.onOpenFullScan() }
+    }
+
+    var body: some View {
+        // Sığarsa tek satır (Tam tarama sağda); sığmazsa Tam tarama sağa hizalı ikinci satıra iner.
+        // Düğmeler sabit genişlikte olduğu için eskiden satır kartın sağ kenarından taşıyordu.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                leading
+                Spacer(minLength: 8)
+                fullScan
+            }
+            VStack(alignment: .trailing, spacing: 8) {
+                HStack(spacing: 8) {
+                    leading
+                    Spacer(minLength: 0)
+                }
+                fullScan
+            }
         }
     }
 }

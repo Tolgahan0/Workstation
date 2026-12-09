@@ -22,6 +22,7 @@ enum L10n {
     }
 
     static let en: [String: String] = [
+        "Tam tarama": "Full scan",
         "Günlük dosyaları": "Log files",
         "Belgeler (PDF, Word, Pages…)": "Documents (PDF, Word, Pages…)",
         "Günlük ve belge dosyaları": "Log and document files",
