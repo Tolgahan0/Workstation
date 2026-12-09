@@ -8,6 +8,8 @@ extension AppDelegate {
     func wireResources() {
         let r = panelModel.resources
         r.onQuit = { [weak self] items in self?.quitIdle(items, automatic: false) }
+        r.onShutdownHeadless = { [weak self] in self?.shutdownHeadlessSimulators() }
+        r.onIgnoreHeadless = { [weak self] h in self?.ignoreHeadlessSimulators(hours: h) }
         let t = Timer(timeInterval: 60, repeats: true) { [weak self] _ in self?.resourceTick(full: false) }
         t.tolerance = 10
         RunLoop.main.add(t, forMode: .common)
@@ -42,10 +44,12 @@ extension AppDelegate {
     }
 
     func resourceTick(full: Bool) {
+        if !full { resourceQueue.async { [weak self] in self?.checkHeadlessSimulators(hasSimProcess: Self.launchdSimRunning()) } }
         let front = full ? frontInfo() : FrontInfo(pid: nil, bundle: nil, docker: false)
         let sampler = resourceSampler
         resourceQueue.async { [weak self] in
             let snap = sampler.sample(full: full)
+            if full { self?.checkHeadlessSimulators(hasSimProcess: snap.top.contains { $0.kind == .simulator }) }
             var idle: [IdleItem]?
             if full {
                 let sims = Self.bootedSimulators(hasSimProcess: snap.top.contains { $0.kind == .simulator })
@@ -187,5 +191,98 @@ extension AppDelegate {
                 }
             }
         }
+    }
+}
+
+// MARK: - Gizli açık simülatörler
+
+extension AppDelegate {
+    static let headlessSimIgnoreKey = "headlessSimulatorIgnoredUntil"
+
+    /// Simulator.app'in ekranda görünen bir penceresi var mı?
+    static func simulatorWindowVisible() -> Bool {
+        let pids = Set(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.iphonesimulator").map { $0.processIdentifier })
+        guard !pids.isEmpty else { return false }
+        let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]) ?? []
+        return list.contains { w in
+            guard let owner = w[kCGWindowOwnerPID as String] as? Int32, pids.contains(owner) else { return false }
+            let layer = w[kCGWindowLayer as String] as? Int ?? 0
+            let b = w[kCGWindowBounds as String] as? [String: Any]
+            let h = (b?["Height"] as? Double) ?? 0
+            return layer == 0 && h > 100
+        }
+    }
+
+    static func launchdSimRunning() -> Bool {
+        let r = Shell.run("/usr/bin/pgrep", ["-x", "launchd_sim"], timeout: 5)
+        return r.succeeded && !r.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    static func bootedSimulatorList() -> [BootedSimulator] {
+        let r = Shell.run("/usr/bin/xcrun", ["simctl", "list", "-j", "devices", "booted"], timeout: 8)
+        guard r.succeeded, let d = r.stdout.data(using: .utf8) else { return [] }
+        return HeadlessSimulatorRules.parseBooted(d)
+    }
+
+    /// Kaynak örneklemesinden sonra: gizli açık simülatörleri denetle (en çok 2 dk'da bir simctl).
+    func checkHeadlessSimulators(hasSimProcess: Bool) {
+        let res = panelModel.resources
+        guard hasSimProcess else {
+            headlessSimFirstSeen = nil
+            if !res.headlessSimulators.isEmpty { DispatchQueue.main.async { res.headlessSimulators = [] } }
+            return
+        }
+        if let last = headlessSimLastCheck, Date().timeIntervalSince(last) < 120 { return }
+        headlessSimLastCheck = Date()
+        let booted = Self.bootedSimulatorList()
+        let now = Date()
+        if booted.isEmpty { headlessSimFirstSeen = nil } else if headlessSimFirstSeen == nil { headlessSimFirstSeen = now }
+        let windowVisible = Self.simulatorWindowVisible()
+        let minutes = headlessSimFirstSeen.map { now.timeIntervalSince($0) / 60 } ?? 0
+        let ignored = (UserDefaults.standard.object(forKey: Self.headlessSimIgnoreKey) as? Date)
+        let suggest = HeadlessSimulatorRules.shouldSuggest(booted: booted, simulatorWindowVisible: windowVisible, bootedForMinutes: minutes,
+                                                           minMinutes: 30, ignoredUntil: ignored, now: now)
+        // Bellek: simülatör grubunun tekilleştirilmiş değeri
+        let sampler = resourceSampler
+        let snap = sampler.sample(full: true)
+        let mem = snap.top.first { $0.kind == .simulator }?.footprint ?? 0
+        DispatchQueue.main.async {
+            res.headlessSimulators = suggest ? booted : []
+            res.headlessSimBytes = mem
+            if suggest, self.headlessSimNotifiedFor != Set(booted.map { $0.udid }) {
+                self.headlessSimNotifiedFor = Set(booted.map { $0.udid })
+                self.notifier.notify(kind: "headlessSim",
+                                     title: L("Gizli açık simülatör: %@ cihaz, ~%@", booted.count, StatsFormat.bytes(Double(mem))),
+                                     body: L("Simulator penceresi yokken açık kalmış. Tools › Kaynaklar'dan durdurabilir ya da yoksayabilirsin."))
+                Log.info("Gizli açık simülatör: \(booted.count) cihaz (\(booted.map { $0.name }.joined(separator: ", "))), ~\(StatsFormat.bytes(Double(mem)))")
+            }
+            if !suggest { self.headlessSimNotifiedFor = [] }
+        }
+    }
+
+    /// Kullanıcı onayladı: seçilen cihazları kapat (yalnızca shutdown).
+    func shutdownHeadlessSimulators() {
+        let res = panelModel.resources
+        let sims = res.headlessSimulators
+        guard !sims.isEmpty else { return }
+        res.busy = true
+        resourceQueue.async { [weak self] in
+            let r = Shell.run("/usr/bin/xcrun", HeadlessSimulatorRules.shutdownArguments(sims.map { $0.udid }), timeout: 60)
+            Log.info("Gizli simülatörler durduruldu (kullanıcı onayı): \(sims.map { $0.name }.joined(separator: ", ")) → \(r.succeeded ? "tamam" : "hata")")
+            DispatchQueue.main.async {
+                res.busy = false
+                res.headlessConfirming = false
+                res.headlessSimulators = []
+                res.note = r.succeeded ? L("Durduruldu: %@ simülatör", sims.count) : L("Simülatörler durdurulamadı")
+                self?.headlessSimFirstSeen = nil
+            }
+        }
+    }
+
+    func ignoreHeadlessSimulators(hours: Int) {
+        let until = Date().addingTimeInterval(Double(hours) * 3600)
+        UserDefaults.standard.set(until, forKey: Self.headlessSimIgnoreKey)
+        panelModel.resources.headlessSimulators = []
+        Log.info("Gizli simülatör önerisi \(hours) saat yoksayıldı")
     }
 }

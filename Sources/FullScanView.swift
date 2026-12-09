@@ -280,6 +280,15 @@ private struct FullItemRow: View {
                         Button(action: { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: p)]) }) { Image(systemName: "magnifyingglass") }
                             .buttonStyle(.borderless).help(L("Finder'da göster"))
                     }
+                    if case .openApp(let bid, let name)? = item.action {
+                        Button(action: {
+                            if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bid) { NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) }
+                        }) { Label(L("%@ uygulamasını aç", name), systemImage: "arrow.up.forward.app") }
+                            .buttonStyle(.borderless).font(.system(size: 10))
+                    } else if item.action == .revealFinder, let p = item.allPaths.first {
+                        Button(action: { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: p)]) }) { Label(L("Finder'da göster"), systemImage: "folder") }
+                            .buttonStyle(.borderless).font(.system(size: 10))
+                    }
                 }
                 if let p = item.path {
                     Text(PathGuard.display(p, home: home)).font(.system(size: 9, design: .monospaced)).foregroundColor(.secondary).lineLimit(1).truncationMode(.middle).textSelection(.enabled)

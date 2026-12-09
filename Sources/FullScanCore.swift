@@ -64,6 +64,11 @@ enum FullRemoval: Codable, Equatable {
     var isRemovable: Bool { self != .none }
 }
 
+enum FullItemAction: Codable, Equatable {
+    case revealFinder
+    case openApp(bundleID: String, name: String)
+}
+
 struct FullItem: Codable, Identifiable, Equatable {
     var id: String
     var section: FullSection
@@ -81,6 +86,8 @@ struct FullItem: Codable, Identifiable, Equatable {
     var paths: [String] = []
     /// Başka bir öğenin parçası (ör. HF eski revizyonları ⊂ depo): toplamlara eklenmez.
     var nested = false
+    /// Satırdaki ek düğme (Finder'da göster / uygulamayı aç).
+    var action: FullItemAction? = nil
 
     var removable: Bool { removal.isRemovable }
     var allPaths: [String] { paths.isEmpty ? (path.map { [$0] } ?? []) : paths }
@@ -338,7 +345,7 @@ enum FullRules {
 
     /// Bilinen kuralların kapsamadığı en büyük klasörler. `dirs`: klasör → bayt (ev klasörü altında),
     /// `covered`: kurallarca raporlanan yollar → bayt. Ebeveynin baytlarının ≥ %60'ını tek bir çocuk taşıyorsa çocuk gösterilir.
-    static func bigUnknowns(dirs: [String: Int64], covered: [String: Int64], home: String, minBytes: Int64, limit: Int = 25) -> [(path: String, bytes: Int64)] {
+    static func bigUnknowns(dirs: [String: Int64], covered: [String: Int64], home: String, minBytes: Int64, limit: Int = 25, neverEmit: Set<String> = []) -> [(path: String, bytes: Int64)] {
         let h = PathGuard.normalize(home)
         // İç içe kapsananlardan yalnızca en üsttekiler sayılır.
         let coveredTop = covered.keys.sorted().reduce(into: [String]()) { acc, p in
@@ -384,6 +391,8 @@ enum FullRules {
             if let kids = children[d], let big = kids.max(by: { (uncovered[$0] ?? 0) < (uncovered[$1] ?? 0) }),
                Double(uncovered[big] ?? 0) >= 0.6 * Double(u) {
                 for k in kids.sorted(by: { (uncovered[$0] ?? 0) > (uncovered[$1] ?? 0) }) { emit(k) }
+            } else if neverEmit.contains(d) {
+                for k in (children[d] ?? []).sorted(by: { (uncovered[$0] ?? 0) > (uncovered[$1] ?? 0) }) { emit(k) }
             } else {
                 out.append((d, u))
             }

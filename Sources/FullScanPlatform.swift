@@ -31,6 +31,24 @@ enum FullScanPlatform {
         s.appName = { appName($0) }
         s.kindOf = { kind($0) }
         s.lastOpened = { lastOpened($0) }
-        s.runningBundleIDs = Set(NSWorkspace.shared.runningApplications.compactMap { $0.bundleIdentifier })
+        let running = NSWorkspace.shared.runningApplications
+        s.runningBundleIDs = Set(running.compactMap { $0.bundleIdentifier })
+        s.codexRunning = {
+            NSWorkspace.shared.runningApplications.contains { a in
+                let n = (a.localizedName ?? "").lowercased()
+                let b = (a.bundleIdentifier ?? "").lowercased()
+                return n == "codex" || b.contains("codex")
+            }
+        }
+        s.connectedDevices = {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+            p.arguments = ["devicectl", "list", "devices", "--json-output", "/dev/stdout", "--quiet"]
+            let out = Pipe(); p.standardOutput = out; p.standardError = Pipe()
+            do { try p.run() } catch { return [] }
+            let data = out.fileHandleForReading.readDataToEndOfFile()
+            p.waitUntilExit()
+            return DeviceListParser.parse(data)
+        }
     }
 }

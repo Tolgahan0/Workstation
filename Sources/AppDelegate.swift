@@ -17,6 +17,9 @@ private func displayReconfigurationCallback(_ display: CGDirectDisplayID,
 // MARK: - Uygulama
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+    var headlessSimFirstSeen: Date?
+    var headlessSimLastCheck: Date?
+    var headlessSimNotifiedFor: Set<String> = []
     private var statusItem: NSStatusItem!
     /// Popover ve içeriği yalnızca açıkken var olur (RAM için).
     var popover: NSPopover?

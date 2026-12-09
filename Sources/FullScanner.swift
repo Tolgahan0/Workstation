@@ -23,6 +23,10 @@ final class FullScanner {
     /// Son açılma tarihi (macOS'ta Spotlight kMDItemLastUsedDate); yoksa erişim/değişiklik tarihi.
     var lastOpened: (String) -> Date? = { _ in nil }
     var runningBundleIDs: Set<String> = []
+    /// Bağlı/eşleşmiş fiziksel cihazlar (devicectl); DeviceSupport kuralı için.
+    var connectedDevices: () -> [KnownDevice] = { [] }
+    /// Codex açık mı? (Codex çalışma zamanı "dikkat" olur)
+    var codexRunning: () -> Bool = { false }
     /// Testler: dış araç (brew, docker, xcrun …) çalıştırma.
     var runTools = true
     /// Testler: ev klasörü dışındaki sistem yolları (/Applications, /usr/local/n, JVM'ler).
@@ -42,7 +46,7 @@ final class FullScanner {
     private var scannedFiles = 0
     private var scannedBytes: Int64 = 0
     private var items: [FullItem] = []
-    private var covered: [String: Int64] = [:]
+    var covered: [String: Int64] = [:]
     private var notes: [String] = []
     private var snapshots: [String] = []
     private var logFiles: [(path: String, bytes: Int64, mtime: Int)] = []
@@ -92,6 +96,7 @@ final class FullScanner {
             (L("Günlük ve belge dosyaları"), collectLogsAndDocuments),
             (L("Uygulama önbellekleri"), collectApps),
             (L("Sistem ve kişisel dosyalar"), collectSystem),
+            (L("Bulut, cihaz desteği ve uygulamalar"), collectUnknownExtras),
             (L("Büyük bilinmeyenler"), collectUnknowns),
         ]
         for (i, step) in steps.enumerated() {
@@ -156,10 +161,12 @@ final class FullScanner {
             switch info {
             case FTS_D:
                 let path = String(cString: ent.pointee.fts_path)
-                if skip.contains(path) { fts_set(fts, ent, FTS_SKIP); continue }
                 if acc.count <= level { acc.append(contentsOf: repeatElement(0, count: level - acc.count + 1)); newest.append(contentsOf: repeatElement(0, count: level - newest.count + 1)) }
                 acc[level] = 0
                 newest[level] = 0
+                // Atlanan klasörde de sayaçlar sıfırlanır: yoksa önceki kardeş klasörün toplamı bu klasöre yazılıyordu
+                // (ör. ~/Library/CloudStorage 48 GB görünüyordu).
+                if skip.contains(path) { fts_set(fts, ent, FTS_SKIP); continue }
                 if level == 1 {
                     libraryLevel1 = path == libPath
                     let n = (path as NSString).lastPathComponent
@@ -240,15 +247,15 @@ final class FullScanner {
 
     // MARK: - Yardımcılar
 
-    private func h(_ rel: String) -> String { home + "/" + rel }
+    func h(_ rel: String) -> String { home + "/" + rel }
     private let fm = FileManager.default
 
     private func exists(_ p: String) -> Bool { fm.fileExists(atPath: p) }
-    private func isDir(_ p: String) -> Bool { var d: ObjCBool = false; return fm.fileExists(atPath: p, isDirectory: &d) && d.boolValue }
-    private func isSymlink(_ p: String) -> Bool { (try? fm.attributesOfItem(atPath: p)[.type] as? FileAttributeType) == .typeSymbolicLink }
+    func isDir(_ p: String) -> Bool { var d: ObjCBool = false; return fm.fileExists(atPath: p, isDirectory: &d) && d.boolValue }
+    func isSymlink(_ p: String) -> Bool { (try? fm.attributesOfItem(atPath: p)[.type] as? FileAttributeType) == .typeSymbolicLink }
 
     /// Klasör adları (gizliler hariç isteğe bağlı), sıralı.
-    private func list(_ dir: String, hidden: Bool = false) -> [String] {
+    func list(_ dir: String, hidden: Bool = false) -> [String] {
         ((try? fm.contentsOfDirectory(atPath: dir)) ?? []).filter { hidden || !$0.hasPrefix(".") }.filter { $0 != ".DS_Store" }.sorted()
     }
 
@@ -298,7 +305,7 @@ final class FullScanner {
         return true
     }
 
-    private func isInsideCovered(_ p: String) -> Bool {
+    func isInsideCovered(_ p: String) -> Bool {
         var q = p
         while q.count > home.count {
             if covered[q] != nil { return true }
@@ -307,10 +314,10 @@ final class FullScanner {
         return false
     }
 
-    private func cover(_ p: String, _ b: Int64) { if covered[p] == nil { covered[p] = b } }
+    func cover(_ p: String, _ b: Int64) { if covered[p] == nil { covered[p] = b } }
 
     @discardableResult
-    private func add(_ item: FullItem) -> Bool {
+    func add(_ item: FullItem) -> Bool {
         let ps = item.allPaths
         if !item.nested, let p = ps.first, ps.count == 1, isInsideCovered(p) { return false }
         items.append(item)
@@ -330,7 +337,7 @@ final class FullScanner {
         return nil
     }
 
-    private func run(_ name: String, _ args: [String], timeout: TimeInterval = 30) -> CommandResult? {
+    func run(_ name: String, _ args: [String], timeout: TimeInterval = 30) -> CommandResult? {
         guard runTools, let exe = tool(name) else { return nil }
         return Shell.run(exe, args, timeout: timeout, environment: tools.environment)
     }
@@ -348,7 +355,7 @@ final class FullScanner {
         }
     }
 
-    private func display(_ p: String) -> String { PathGuard.display(p, home: home) }
+    func display(_ p: String) -> String { PathGuard.display(p, home: home) }
 
     // MARK: - IDE ve editörler
 
@@ -476,18 +483,7 @@ final class FullScanner {
         }
         rule(.ide, "Xcode", "Library/Developer/Xcode/Archives/*", title: L("Arşivler {name}"),
              L("Yayınladığın uygulamaların arşivleri (sembol dosyaları dahil). Çökme raporlarını çözmek için gerekebilir; emin değilsen sakla."), .caution)
-        for kind in ["iOS", "watchOS", "tvOS", "visionOS", "macOS", "xrOS"] {
-            let root = h("Library/Developer/Xcode/\(kind) DeviceSupport")
-            let names = list(root)
-            for n in FullRules.olderThanNewest(names, keep: 2).sorted() {
-                let p = root + "/" + n
-                let st = size(p)
-                guard st.bytes >= 1_000_000 else { continue }
-                add(FullItem(section: .ide, group: "Xcode", title: L("%@ cihaz desteği %@", kind, n), path: p, bytes: st.bytes, lastUsed: st.newest,
-                             explain: L("Eskiden bağladığın cihazların hata ayıklama sembolleri. O sürümde bir cihaz bağlarsan Xcode yeniden hazırlar. En yeni 2 sürüm tutulur."),
-                             safety: .safe, removal: .trash))
-            }
-        }
+        // Cihaz desteği klasörleri: collectDeviceSupport (sürüm klasörü düzeyinde, bağlı cihazlara göre).
         rule(.ide, "Xcode", "Library/Developer/CoreSimulator/Caches", title: L("Simülatör önbelleği"), L("Simülatör ilk açılışta yeniden oluşturur."), .safe)
         rule(.ide, "Xcode", "Library/Developer/Xcode/UserData/Previews", title: L("SwiftUI önizleme simülatörleri"), L("Önizleme için oluşturulan geçici simülatörler; yeniden oluşturulur."), .safe)
         rule(.ide, "Xcode", "Library/Developer/Xcode/iOS Device Logs", title: L("Cihaz günlükleri"), L("Bağlı cihazlardan alınan eski günlükler."), .safe)
@@ -687,6 +683,39 @@ final class FullScanner {
         }
         rule(P, "Puppeteer", ".cache/puppeteer", title: L("Puppeteer tarayıcıları"), L("Puppeteer'ın indirdiği Chrome; gerekirse yeniden indirilir."), .safe)
         let cy = h("Library/Caches/Cypress")
+        // Mole (tw93/Mole, GPL-3.0) ile karşılaştırma sonucu eklenen geliştirici önbellekleri: hepsi yeniden indirilir/oluşur.
+        let moleCaches: [(String, String, String)] = [
+            (".cache/bazel", "Bazel", L("Bazel disk önbelleği; sonraki derlemede yeniden oluşur.")),
+            (".cache/zig", "Zig", L("Zig derleme önbelleği; yeniden oluşur.")),
+            (".cache/terraform", "Terraform", L("Terraform eklenti/sağlayıcı önbelleği; yeniden indirilir.")),
+            (".cache/ruff", "Ruff", L("Ruff önbelleği; yeniden oluşur.")),
+            (".cache/mypy", "MyPy", L("MyPy tür denetimi önbelleği; yeniden oluşur.")),
+            (".cache/eslint", "ESLint", L("ESLint önbelleği; yeniden oluşur.")),
+            (".cache/prisma", "Prisma", L("Prisma motor önbelleği; yeniden indirilir.")),
+            (".cache/swift-package-manager", "SwiftPM", L("Swift paket yöneticisi önbelleği; yeniden indirilir.")),
+            (".cache/curl", "curl", L("curl indirme önbelleği.")),
+            (".cache/wget", "wget", L("wget indirme önbelleği.")),
+            ("Library/Caches/curl", "curl", L("curl indirme önbelleği.")),
+            ("Library/Caches/wget", "wget", L("wget indirme önbelleği.")),
+            (".hex/cache", "Hex", L("Elixir Hex paket önbelleği; yeniden indirilir.")),
+            (".opam/download-cache", "Opam", L("OCaml opam indirme önbelleği; yeniden indirilir.")),
+            (".pyenv/cache", "pyenv", L("pyenv indirme önbelleği; yeniden indirilir.")),
+            (".rbenv/cache", "rbenv", L("ruby-build indirme önbelleği; yeniden indirilir.")),
+            (".tnpm/_cacache", "tnpm", L("tnpm paket önbelleği; yeniden indirilir.")),
+            (".oh-my-zsh/cache", "Oh My Zsh", L("Oh My Zsh önbelleği; yeniden oluşur.")),
+            (".kube/cache/discovery", "Kubernetes", L("kubectl keşif önbelleği; yeniden alınır. Kimlik belirteçleri bu klasörde değildir.")),
+            (".kube/cache/http", "Kubernetes", L("kubectl HTTP önbelleği; yeniden alınır. Kimlik belirteçleri bu klasörde değildir.")),
+            (".expo/expo-go", "Expo", L("Expo Go önbelleği; yeniden indirilir.")),
+            (".expo/ios-simulator-app-cache", "Expo", L("Expo simülatör uygulaması önbelleği; yeniden indirilir.")),
+            (".expo/template-cache", "Expo", L("Expo şablon önbelleği; yeniden indirilir.")),
+            (".sonar/cache", "SonarQube", L("SonarScanner indirme önbelleği; yeniden indirilir.")),
+            (".cache/vite", "Vite", L("Vite önbelleği; yeniden oluşur.")),
+            (".cache/webpack", "webpack", L("webpack önbelleği; yeniden oluşur.")),
+            (".bun/install/cache", "Bun", L("Bun paket önbelleği; yeniden indirilir.")),
+        ]
+        for (rel, group, explain) in moleCaches {
+            rule(P, group, rel, title: L("%@ önbelleği", group), explain, .safe)
+        }
         let cyNames = list(cy)
         let cyOld = FullRules.olderThanNewest(cyNames, keep: 1)
         for n in cyNames {
@@ -1276,11 +1305,21 @@ final class FullScanner {
 
     private func collectUnknowns() {
         let flat = dirs.mapValues { $0.bytes }
-        for u in FullRules.bigUnknowns(dirs: flat, covered: covered, home: home, minBytes: unknownMinBytes, limit: 30) {
-            let st = dirs[u.path]
-            add(FullItem(section: .unknown, group: L("Klasör"), title: display(u.path), path: u.path, bytes: u.bytes,
-                         lastUsed: st.flatMap { $0.newest > 0 ? Date(timeIntervalSince1970: TimeInterval($0.newest)) : nil },
-                         explain: Self.unknownHint(u.path, home: home), safety: .suggest, removal: .none, id: "unk:" + u.path))
+        // Büyük üst klasörler (Application Support, Containers, Caches, ~/.cache …) tek öğe olmaz: uygulamalara bölünür.
+        let parents = Set(Self.bigParentFolders.map { h($0) })
+        var queue = FullRules.bigUnknowns(dirs: flat, covered: covered, home: home, minBytes: unknownMinBytes, limit: 60, neverEmit: parents)
+        var emitted = 0
+        var guardCount = 0
+        while !queue.isEmpty && emitted < 30 && guardCount < 400 {
+            guardCount += 1
+            let u = queue.removeFirst()
+            if isInsideCovered(u.path) { continue }
+            if parents.contains(u.path) {
+                queue.append(contentsOf: splitParent(u.path, covered: covered))
+                queue.sort { $0.bytes > $1.bytes }
+                continue
+            }
+            if addUnknownCandidate(path: u.path, bytes: u.bytes) { emitted += 1 }
         }
         for f in bigFiles.sorted(by: { $0.bytes > $1.bytes }) where f.bytes >= unknownMinBytes && !isInsideCovered(f.path) {
             add(FullItem(section: .unknown, group: L("Büyük dosya"), title: display(f.path), path: f.path, bytes: f.bytes,

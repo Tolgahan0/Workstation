@@ -1,0 +1,26 @@
+Third-party notices
+===================
+
+Mole — https://github.com/tw93/Mole
+License: GNU General Public License v3.0 (GPL-3.0), the same license as Workstation.
+
+Workstation 1.9.19 compared its full disk scan rules with Mole's `mo clean` cleaning paths.
+The list of developer cache locations below was taken from Mole's path lists (lib/clean/*.sh)
+and re-implemented independently in Swift; no Mole source code was copied:
+
+  ~/.cache/bazel, ~/.cache/zig, ~/.cache/terraform, ~/.cache/ruff, ~/.cache/mypy,
+  ~/.cache/eslint, ~/.cache/prisma, ~/.cache/swift-package-manager, ~/.cache/curl,
+  ~/.cache/wget, ~/Library/Caches/curl, ~/Library/Caches/wget, ~/.hex/cache,
+  ~/.opam/download-cache, ~/.pyenv/cache, ~/.rbenv/cache, ~/.tnpm/_cacache,
+  ~/.oh-my-zsh/cache, ~/.kube/cache/discovery, ~/.kube/cache/http, ~/.expo/expo-go,
+  ~/.expo/ios-simulator-app-cache, ~/.expo/template-cache, ~/.sonar/cache,
+  ~/.cache/vite, ~/.cache/webpack, ~/.bun/install/cache
+
+Mole also covers ~/.cache/codex-runtimes and old Xcode DeviceSupport versions; Workstation has
+its own rules for these (added in the same release).
+
+Mole's own exclusions were respected: ~/.aws/cli/cache (temporary role/SSO credentials),
+credential-plugin entries in ~/.kube/cache, ~/.m2/repository, ~/.ivy2/cache, ~/.sbt/boot,
+~/.stack/programs, ~/.cabal/packages and ~/.mix/archives are NOT cleaned by Workstation.
+
+The full text of the GNU GPL v3.0 is in the LICENSE file of this repository and of Mole.

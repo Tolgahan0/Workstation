@@ -330,6 +330,9 @@ Tarama hiçbir şeyi silmez; `workstation clean --full --save` raporu Masaüstü
 
 **Ekranlar:** BetterDisplay Pro'nun süresi dolduğunda (CLI "Pro required" der) Workstation bunu fark eder ve HP'yi macOS'un kendi yöntemiyle kapatır; kapatma sonrası oluşabilecek aynalamayı geri alır ve başarısız kapatmaları 10 dakika boyunca tekrar denemez.
 
-## Disk kartı düğmeleri (1.9.19)
+## 1.9.19
 
-Tools › Disk temizleyici kartındaki düğme satırı (Tara · Temizle · Ayrıntılar · Tam tarama) 1.9.18'de kartın sağ kenarından taşıyordu. Artık dört düğme sığmazsa **Tam tarama** sağa hizalı ikinci satıra iner; iki düğmeli durumlarda (henüz tarama yokken) tek satır kalır. "Tam tarama" düğmesinin İngilizce karşılığı da eklendi ("Full scan").
+- **Disk kartı düğmeleri:** Tara · Temizle · Ayrıntılar · Tam tarama satırı kartın sağından taşıyordu; sığmazsa "Tam tarama" sağa hizalı ikinci satıra iner.
+- **Büyük bilinmeyenler:** yanlış 48 GB gösteren `~/Library/CloudStorage` (taranmayan klasörde sayaç sıfırlanmıyordu) düzeltildi. Bulut depolama (iCloud Drive, Google Drive, OneDrive, Dropbox, Box) ve WhatsApp/Telegram/Slack kapsayıcıları asla silinmez; "Yalnızca çevrimiçi tut" / uygulamanın depolama ayarı önerilir, Finder'da göster / uygulamayı aç düğmesi vardır. Xcode cihaz desteği sürüm klasörü düzeyinde: bağlı/eşleşmiş cihazın sürümü ya da modelin en yenisi "dikkat", eskiler "güvenli". Codex çalışma zamanları önbellek olarak (Codex açıksa "dikkat"). Application Support, Containers, Caches, ~/.cache gibi büyük üst klasörler uygulama bazında bölünür. Kendi proje klasörlerindeki `release`/`outputs` gibi build çıktıları "Kendi build çıktın, eskiyse silinebilir" (önceden seçilmez, son 14 günde değiştiyse "dikkat").
+- **Mole karşılaştırması:** [tw93/Mole](https://github.com/tw93/Mole) (GPL-3.0) `mo clean` yollarıyla karşılaştırıldı; eksik olan 27 geliştirici önbelleği eklendi. Bkz. `THIRD_PARTY_NOTICES`.
+- **Kaynaklar:** "En çok kullananlar" içinde iOS Simülatörü grubunun belleği, paylaşılan bölgeler bir kez sayılarak hesaplanır. Simulator penceresi yokken uzun süre açık kalan simülatörler için "Gizli açık simülatör: N cihaz, ~X GB. Durdurulsun mu?" önerisi (yalnızca onayla `simctl shutdown`, asla erase; 1/8/24 saat yoksay).

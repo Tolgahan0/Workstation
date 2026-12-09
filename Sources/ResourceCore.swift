@@ -197,6 +197,8 @@ final class ResourceSampler {
         return Double(info.numer) / Double(info.denom)
     }()
 
+    private var simDedupCache: (at: Date, value: UInt64, count: Int)?
+
     struct ProcInfo {
         var pid: Int32
         var ppid: Int32
@@ -339,6 +341,19 @@ final class ResourceSampler {
             for (k, v) in newPaths { pathCache[k] = v }
         }
         lastProcs = procs
+        if full {
+            // Simülatör grubu: paylaşılan bölgeler bir kez sayılır (en çok 15 sn'de bir yeniden hesaplanır).
+            let simPIDs = procs.values.filter { $0.group.kind == .simulator }.map { $0.pid }
+            if simPIDs.count > 1, var u = groups["sim"] {
+                if let c = simDedupCache, now.timeIntervalSince(c.at) < 15, c.count == simPIDs.count {
+                    u.footprint = min(u.footprint, c.value)
+                } else if let d = SharedMemoryDedup.dedupedFootprint(pids: simPIDs) {
+                    simDedupCache = (now, d, simPIDs.count)
+                    u.footprint = min(u.footprint, d)
+                }
+                groups["sim"] = u
+            }
+        }
         return groups.values.sorted { $0.footprint > $1.footprint }.prefix(8).map { $0 }
     }
 
@@ -462,4 +477,66 @@ final class ResourceSampler {
         return start == r.start && b.pbi_uid == getuid()
     }
     #endif
+}
+
+/// Grup belleği: paylaşılan bellek bir kez sayılır.
+/// Simülatör süreçleri (launchd_sim ve çocukları) aynı salt-okunur/paylaşılan bölgeleri eşler; süreç başına
+/// phys_footprint toplanınca bu bölgeler her süreçte yeniden sayılır (24 GB RAM'li Mac'te 41.9 GB gibi).
+/// Bölge bilgisi (proc_pidinfo PROC_PIDREGIONPATHINFO) ile: özel bölgelerin kirli+takas sayfaları toplanır,
+/// paylaşılan VM nesneleri (pri_obj_id) grup içinde yalnızca bir kez (en büyük değeriyle) eklenir.
+enum SharedMemoryDedup {
+    struct RegionSample {
+        var objectID: UInt32
+        var shareMode: UInt32
+        var dirtyPlusSwapped: UInt64
+    }
+
+    /// SM_PRIVATE = 2, SM_PRIVATE_ALIASED = 6 → sürece özel; diğerleri paylaşılabilir.
+    static func isPrivate(_ mode: UInt32) -> Bool { mode == 2 || mode == 6 }
+
+    /// Saf hesap: süreç listesi → (özel toplam, paylaşılan nesnelerin birleşimi).
+    static func account(_ perProcess: [[RegionSample]]) -> (privateBytes: UInt64, sharedUnion: UInt64) {
+        var priv: UInt64 = 0
+        var union: [UInt32: UInt64] = [:]
+        for regs in perProcess {
+            for r in regs {
+                if isPrivate(r.shareMode) {
+                    priv += r.dirtyPlusSwapped
+                } else {
+                    union[r.objectID] = max(union[r.objectID] ?? 0, r.dirtyPlusSwapped)
+                }
+            }
+        }
+        return (priv, union.values.reduce(0, +))
+    }
+
+    static func regions(_ pid: Int32) -> [RegionSample] {
+        var addr: UInt64 = 0
+        var info = proc_regionwithpathinfo()
+        var out: [RegionSample] = []
+        let page = UInt64(vm_kernel_page_size)
+        while true {
+            let r = proc_pidinfo(pid, PROC_PIDREGIONPATHINFO, addr, &info, Int32(MemoryLayout<proc_regionwithpathinfo>.size))
+            if r <= 0 { break }
+            let ri = info.prp_prinfo
+            out.append(RegionSample(objectID: ri.pri_obj_id, shareMode: ri.pri_share_mode,
+                                    dirtyPlusSwapped: UInt64(ri.pri_pages_dirtied + ri.pri_pages_swapped_out) * page))
+            let next = ri.pri_address + ri.pri_size
+            if next <= addr { break }
+            addr = next
+        }
+        return out
+    }
+
+    /// Grubun tekilleştirilmiş belleği; bölge bilgisi okunamazsa nil.
+    static func dedupedFootprint(pids: [Int32]) -> UInt64? {
+        var per: [[RegionSample]] = []
+        for p in pids {
+            let r = regions(p)
+            if !r.isEmpty { per.append(r) }
+        }
+        guard !per.isEmpty else { return nil }
+        let a = account(per)
+        return a.privateBytes + a.sharedUnion
+    }
 }

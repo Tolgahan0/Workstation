@@ -1059,6 +1059,93 @@ do {
     check(fm.fileExists(atPath: h2 + "/Documents/rapor.pdf") && fm.fileExists(atPath: h2 + "/Library/Logs/FooApp/foo.log"), "tam tarama: tarama hiçbir şey silmez")
 }
 
+// MARK: Büyük bilinmeyenler ek kuralları, gizli simülatörler, bellek tekilleştirme
+do {
+    let h3 = tmp + "/unkhome"
+    func w3(_ rel: String, size: Int, mtime: Date? = nil) {
+        let p = h3 + "/" + rel
+        try! fm.createDirectory(atPath: (p as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        _ = fm.createFile(atPath: p, contents: Data(repeating: 3, count: size))
+        if let m = mtime { try? fm.setAttributes([.modificationDate: m], ofItemAtPath: p) }
+    }
+    let old = Date().addingTimeInterval(-40 * 86400)
+    let recent = Date().addingTimeInterval(-2 * 86400)
+    // DeviceSupport: iki sürüm, aynı model
+    w3("Library/Developer/Xcode/iOS DeviceSupport/iPhone17,2 27.2.1 (24B156)/arm64e/Symbols/System/Library/big", size: 3_000_000)
+    w3("Library/Developer/Xcode/iOS DeviceSupport/iPhone16,1 17.4 (21E219)/arm64e/Symbols/big", size: 2_000_000, mtime: old)
+    // Codex çalışma zamanı
+    w3(".cache/codex-runtimes/codex-primary-runtime/dependencies/x", size: 3_000_000)
+    // Bulut
+    w3("Library/CloudStorage/GoogleDrive-a@b.c/My Drive/file", size: 3_000_000)
+    w3("Library/Mobile Documents/com~apple~CloudDocs/doc", size: 3_000_000)
+    // Mesajlaşma
+    w3("Library/Group Containers/group.net.whatsapp.WhatsApp.shared/Message/media", size: 3_000_000)
+    // Application Support: iki büyük uygulama
+    w3("Library/Application Support/Cursor/big", size: 3_000_000)
+    w3("Library/Application Support/Codex/big", size: 2_500_000)
+    // Kendi build çıktısı
+    w3("Proj/package.json", size: 10)
+    w3("Proj/release/mac-arm64/App.app/Contents/MacOS/App", size: 3_000_000)
+    w3("Docs/outputs/ArkeLab-iOS/A.xcarchive/Info.plist", size: 3_000_000)
+    let sc = FullScanner(home: h3)
+    sc.runTools = false; sc.scanSystemPaths = false
+    sc.unknownMinBytes = 1_000_000
+    sc.connectedDevices = { [KnownDevice(name: "Ayaz’s iPhone", model: "iPhone17,2", version: "27.2.1", build: "24B156", connected: false)] }
+    sc.codexRunning = { true }
+    let rep = sc.scan()
+    let ds = rep.items.filter { $0.id.hasPrefix("ds:") }
+    let cur = ds.first { $0.path?.contains("iPhone17,2 27.2.1") == true }
+    let oldDS = ds.first { $0.path?.contains("iPhone16,1 17.4") == true }
+    check(ds.count == 2, "DeviceSupport: sürüm klasörü düzeyinde 2 öğe (\(ds.count))")
+    check(cur?.safety == .caution && cur?.path?.hasSuffix("iPhone17,2 27.2.1 (24B156)") == true, "DeviceSupport: eşleşmiş cihazın sürümü dikkat, sürüm klasörü")
+    check(oldDS?.safety == .caution, "DeviceSupport: modelin tek/en yeni sürümü dikkat")
+    w3("Library/Developer/Xcode/iOS DeviceSupport/iPhone16,1 16.0 (20A362)/arm64e/big", size: 2_000_000, mtime: old)
+    let sc2 = FullScanner(home: h3)
+    sc2.runTools = false; sc2.scanSystemPaths = false
+    sc2.connectedDevices = { [KnownDevice(name: "Ayaz’s iPhone", model: "iPhone17,2", version: "27.2.1", build: "24B156", connected: false)] }
+    let rep2 = sc2.scan()
+    let older = rep2.items.first { $0.id.hasPrefix("ds:") && ($0.path?.contains("iPhone16,1 16.0") ?? false) }
+    check(older?.safety == .safe && older?.selected == true, "DeviceSupport: aynı modelin eski sürümü güvenli")
+    check(!rep.items.contains { $0.section == .unknown && ($0.path?.contains("DeviceSupport") ?? false) }, "DeviceSupport: bilinmeyenlerde derin alt yol yok")
+    let cx = rep.items.first { $0.id == "ai:codexruntimes" }
+    check(cx?.safety == .caution && cx?.selected == false, "Codex çalışma zamanları: Codex açıkken dikkat")
+    let clouds = rep.items.filter { $0.id.hasPrefix("cloud:") }
+    check(clouds.count == 2 && clouds.allSatisfy { $0.removal == .none && !$0.selected }, "Bulut: 2 sağlayıcı, silinemez")
+    check(clouds.contains { $0.title == "Google Drive" } && clouds.contains { $0.title == "iCloud Drive" }, "Bulut: sağlayıcı adı")
+    check(clouds.allSatisfy { $0.action == .revealFinder }, "Bulut: Finder'da göster düğmesi")
+    let wa = rep.items.first { $0.id.hasPrefix("msg:") }
+    check(wa?.removal == FullRemoval.none && wa?.title == "WhatsApp", "WhatsApp kapsayıcısı silinmez")
+    if case .openApp(_, let n)? = wa?.action { check(n == "WhatsApp", "WhatsApp: uygulamayı aç düğmesi") } else { check(false, "WhatsApp: uygulamayı aç düğmesi") }
+    check(!rep.items.contains { $0.section == .unknown && ($0.path == h3 + "/Library/Application Support") }, "Application Support tek öğe olarak çıkmaz")
+    let builds = rep.items.filter { $0.id.hasPrefix("build:") }
+    check(builds.contains { $0.path == h3 + "/Proj/release" && !$0.selected }, "Kendi build çıktın: Proj/release, seçili değil")
+    check(builds.contains { $0.path == h3 + "/Docs/outputs" }, "Kendi build çıktın: xcarchive içeren outputs")
+    check(builds.allSatisfy { $0.explain.contains("Kendi build çıktın") }, "Kendi build çıktın etiketi")
+    check(FullScanner.cloudProvider("OneDrive-Personal") == "OneDrive" && FullScanner.cloudProvider("Dropbox") == "Dropbox", "bulut sağlayıcı eşlemesi")
+    check(FullScanner.parseDeviceSupport("iPhone17,2 27.2.1 (24B156)")?.build == "24B156", "DeviceSupport adı ayrıştırma")
+
+    // Gizli simülatörler
+    let bootedJSON = """
+    {"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-27-2":[
+      {"udid":"A1","name":"iPhone 18 Pro","state":"Booted"},
+      {"udid":"A2","name":"iPad","state":"Shutdown"}]}}
+    """
+    let booted = HeadlessSimulatorRules.parseBooted(Data(bootedJSON.utf8))
+    check(booted.count == 1 && booted[0].udid == "A1", "açık simülatörler ayrıştırılır")
+    check(HeadlessSimulatorRules.shutdownArguments(["A1", "B2"]) == ["simctl", "shutdown", "A1", "B2"], "yalnızca shutdown, erase yok")
+    let now = Date()
+    check(HeadlessSimulatorRules.shouldSuggest(booted: booted, simulatorWindowVisible: false, bootedForMinutes: 60, minMinutes: 30, ignoredUntil: nil, now: now), "gizli + uzun süre → öneri")
+    check(!HeadlessSimulatorRules.shouldSuggest(booted: booted, simulatorWindowVisible: true, bootedForMinutes: 60, minMinutes: 30, ignoredUntil: nil, now: now), "Simulator penceresi varken öneri yok")
+    check(!HeadlessSimulatorRules.shouldSuggest(booted: booted, simulatorWindowVisible: false, bootedForMinutes: 5, minMinutes: 30, ignoredUntil: nil, now: now), "kısa süredir açıksa öneri yok")
+    check(!HeadlessSimulatorRules.shouldSuggest(booted: booted, simulatorWindowVisible: false, bootedForMinutes: 60, minMinutes: 30, ignoredUntil: now.addingTimeInterval(3600), now: now), "yoksay süresi içinde öneri yok")
+
+    // Bellek tekilleştirme
+    let shared = SharedMemoryDedup.RegionSample(objectID: 7, shareMode: 4, dirtyPlusSwapped: 100)
+    let priv = SharedMemoryDedup.RegionSample(objectID: 9, shareMode: 2, dirtyPlusSwapped: 10)
+    let acc = SharedMemoryDedup.account([[shared, priv], [shared, priv], [shared]])
+    check(acc.privateBytes == 20 && acc.sharedUnion == 100, "paylaşılan bölge grupta bir kez sayılır")
+}
+
 // MARK: Dil
 do {
     check(L10n.isTurkish, "test ortamı Türkçe")

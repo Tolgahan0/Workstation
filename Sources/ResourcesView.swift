@@ -20,6 +20,12 @@ final class ResourceModel: ObservableObject {
     static var autoOnSwitchSaved: Bool { UserDefaults.standard.bool(forKey: autoKey) }
 
     var onQuit: ([IdleItem]) -> Void = { _ in }
+    /// Gizli (penceresiz) açık simülatörler; boşsa öneri yok.
+    @Published var headlessSimulators: [BootedSimulator] = []
+    @Published var headlessSimBytes: UInt64 = 0
+    @Published var headlessConfirming = false
+    var onShutdownHeadless: () -> Void = {}
+    var onIgnoreHeadless: (Int) -> Void = { _ in }
 
     func beginConfirm() {
         selected = Set(idle.map { $0.id })
@@ -189,6 +195,7 @@ struct IdleCloserCard: View {
             if let n = res.note {
                 Text(n).font(.system(size: 10)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+            if !res.headlessSimulators.isEmpty { HeadlessSimulatorRow(res: res) }
             ToggleRow(title: L("Remote/Uyku'ya geçerken ağır boştakileri kapat"),
                       isOn: Binding<Bool>(get: { res.autoOnSwitch }, set: { res.autoOnSwitch = $0 }))
         }
@@ -227,6 +234,40 @@ private struct ConfirmList: View {
                     res.onQuit(chosen)
                 }
                 .controlSize(.small).keyboardShortcut(.defaultAction).disabled(chosen.isEmpty || res.busy)
+            }
+        }
+    }
+}
+
+/// "Gizli açık simülatör: 4 cihaz, ~X GB. Durdurulsun mu?" — yalnızca onayla durdurulur (shutdown, asla erase).
+private struct HeadlessSimulatorRow: View {
+    @ObservedObject var res: ResourceModel
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Divider()
+            Label(L("Gizli açık simülatör: %@ cihaz, ~%@", res.headlessSimulators.count, StatsFormat.bytes(Double(res.headlessSimBytes))),
+                  systemImage: "iphone.gen3.slash")
+                .font(.system(size: 11, weight: .semibold)).foregroundColor(.orange)
+            Text(res.headlessSimulators.map { $0.name }.joined(separator: ", "))
+                .font(.system(size: 10)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text(L("Simulator penceresi yokken açık kalmış (ör. otomatik ekran görüntüsü/mağaza çalıştırmaları). Ajanlar ya da derlemeler kullanıyor olabilir."))
+                .font(.system(size: 10)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+            if res.headlessConfirming {
+                Text(L("Bu simülatörler kapatılacak (silinmez). Devam edilsin mi?")).font(.system(size: 10, weight: .medium))
+                HStack(spacing: 8) {
+                    Button(L("Vazgeç")) { res.headlessConfirming = false }.controlSize(.small)
+                    Button(L("Evet, durdur")) { res.onShutdownHeadless() }.controlSize(.small).disabled(res.busy)
+                }
+            } else {
+                HStack(spacing: 8) {
+                    Button(L("Durdurulsun mu?")) { res.headlessConfirming = true }.controlSize(.small).disabled(res.busy)
+                    Menu(L("Yoksay")) {
+                        ForEach(HeadlessSimulatorRules.ignoreOptions, id: \.hours) { o in
+                            Button(L(o.title)) { res.onIgnoreHeadless(o.hours) }
+                        }
+                    }
+                    .controlSize(.small).fixedSize()
+                }
             }
         }
     }
