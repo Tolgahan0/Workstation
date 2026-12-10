@@ -39,6 +39,10 @@ case "$cmd" in
     security import "$P12" -k "$KC" -P "$PW" -T /usr/bin/codesign -f pkcs12 >/dev/null
     security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KPW" "$KC" >/dev/null 2>&1 || true
     rm -f "$P12"
+    # codesign kimliği arama listesinden bulur: geçici anahtarlığı listeye ekle (cleanup çıkarır).
+    EXISTING=()
+    while IFS= read -r k; do k="${k//\"/}"; k="${k#"${k%%[![:space:]]*}"}"; [[ -n "$k" ]] && EXISTING+=("$k"); done < <(security list-keychains -d user)
+    security list-keychains -d user -s "$KC" "${EXISTING[@]}"
     # Kendinden imzalı olduğu için "geçerli" listesinde görünmeyebilir; parmak izini doğrudan al.
     ID="$(security find-certificate -a -Z -c "Workstation" "$KC" | awk '/SHA-1 hash:/ {print $3; exit}')"
     [[ -n "$ID" ]] || { echo "echo '✖ İmza kimliği içe aktarılamadı' >&2; exit 1"; exit 0; }
@@ -46,7 +50,13 @@ case "$cmd" in
     ;;
   cleanup)
     KC="${2:-}"
-    [[ -n "$KC" && -f "$KC" ]] && { security delete-keychain "$KC" 2>/dev/null || true; rm -rf "$(dirname "$KC")"; }
+    if [[ -n "$KC" && -f "$KC" ]]; then
+      REST=()
+      while IFS= read -r k; do k="${k//\"/}"; k="${k#"${k%%[![:space:]]*}"}"; [[ -n "$k" && "$k" != "$KC" && "$k" != *"/ws-signing.keychain-db" ]] && REST+=("$k"); done < <(security list-keychains -d user)
+      security list-keychains -d user -s "${REST[@]}"
+      security delete-keychain "$KC" 2>/dev/null || true
+      rm -rf "$(dirname "$KC")"
+    fi
     exit 0
     ;;
   *) echo "kullanım: $0 setup|cleanup <keychain>" >&2; exit 2 ;;
