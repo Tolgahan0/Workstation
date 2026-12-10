@@ -1146,6 +1146,71 @@ do {
     check(acc.privateBytes == 20 && acc.sharedUnion == 100, "paylaşılan bölge grupta bir kez sayılır")
 }
 
+// MARK: Tam Disk Erişimi
+do {
+    let fh = tmp + "/fda-home"
+    let tccDir = fh + "/Library/Application Support/com.apple.TCC"
+    try! fm.createDirectory(atPath: tccDir, withIntermediateDirectories: true)
+    // Yoklama: TCC.db yoksa bilinmiyor; okunabiliyorsa var; okunamıyorsa (EACCES/EPERM) yok.
+    check(FullDiskAccess.probe(home: fh) == .unknown, "TCC.db yoksa: bilinmiyor")
+    _ = fm.createFile(atPath: tccDir + "/TCC.db", contents: Data("SQLite".utf8))
+    check(FullDiskAccess.probe(home: fh) == .granted, "TCC.db okunuyor: var")
+    chmod(tccDir + "/TCC.db", 0)
+    let rootUser = getuid() == 0
+    if !rootUser { check(FullDiskAccess.probe(home: fh) == .denied, "TCC.db okunamıyor: yok") }
+    chmod(tccDir + "/TCC.db", 0o644)
+    check(FullDiskAccess.evaluate([("a", ENOENT), ("b", EPERM), ("c", 0)]) == .denied, "ilk kesin sonuç: EPERM → yok")
+    check(FullDiskAccess.evaluate([("a", ENOENT), ("b", 0)]) == .granted, "yoksa sonrakine geç")
+    check(FullDiskAccess.evaluate([("a", ENOENT)]) == .unknown, "hiçbiri yok: bilinmiyor")
+
+    // Sınıflandırma: izin varken hiçbir zaman sorulmaz; macOS korumalı yollar asla soru sebebi değildir.
+    let h = "/Users/u"
+    let denied = [h + "/Library/Mail/V10", h + "/Library/Application Support/CallHistoryTransactions", h + "/Library/Containers/com.x.y/Data", h + "/opt/root-owned"]
+    check(!FullDiskAccess.promptNeeded(status: .granted, denied: denied, home: h), "izin varken asla sorulmaz")
+    check(FullDiskAccess.classify(denied, status: .granted, home: h).normal.count == 4, "izin varken hepsi 'macOS korumalı, normal'")
+    check(FullDiskAccess.promptNeeded(status: .denied, denied: denied, home: h), "izin yok + Mail okunamıyor → sorulur")
+    let sp = FullDiskAccess.classify(denied, status: .denied, home: h)
+    check(sp.fixable.count == 3 && sp.normal == [h + "/opt/root-owned"], "izin yok: ~/Library altı izinle açılır, diğerleri normal")
+    check(!FullDiskAccess.promptNeeded(status: .denied, denied: [h + "/opt/root-owned"], home: h), "yalnızca izinle açılmayacak yollar → sorulmaz")
+    check(!FullDiskAccess.promptNeeded(status: .granted, denied: [h + "/Library/Mail"], home: h), "izin varken Mail okunamasa da sorulmaz (macOS korumalı)")
+    var rep = FullScanReport(date: Date(), host: "h", osVersion: "x", home: h)
+    rep.denied = denied
+    check(rep.needsFullDiskAccess, "eski rapor (yoklamasız): TCC yolları → sorulabilir")
+    rep.fullDiskAccess = .granted
+    check(!rep.needsFullDiskAccess, "rapor izinli → sorulmaz")
+    check(FullRules.render(rep).contains("Tam Disk Erişimi: var") && FullRules.render(rep).contains("macOS korumalı"), "rapor durum satırı")
+    check(FullDiskAccess.statusLine(.denied) == "Tam Disk Erişimi: yok", "durum satırı: yok")
+
+    // Tarayıcı raporu yoklamayı taşır
+    let sc = FullScanner(home: fh)
+    sc.runTools = false; sc.scanSystemPaths = false
+    sc.fdaProbe = { _ in .denied }
+    check(sc.scan().fullDiskAccess == .denied, "taramada yoklama sonucu rapora yazılır")
+
+    // Sürdürme kararı
+    let t0 = Date()
+    let pend = FDAResumeState(requestedAt: t0, appVersion: "1.9.20")
+    check(FDAResume.decide(pending: nil, status: .granted, now: t0) == .none, "bekleyen istek yok → hiçbir şey")
+    check(FDAResume.decide(pending: pend, status: .granted, now: t0.addingTimeInterval(30)) == .rescan, "izin geldi → otomatik yeniden tara")
+    check(FDAResume.decide(pending: pend, status: .denied, now: t0.addingTimeInterval(30)) == .stillMissing, "izin gelmedi → döngü yok, talimat")
+    check(FDAResume.decide(pending: pend, status: .granted, now: t0.addingTimeInterval(3 * 3600)) == .none, "eski istek yok sayılır")
+
+    // Kalıcılık: rapor ve bekleyen istek diske yazılıp geri okunur (eski raporlar da çözülür).
+    FullScanStore.directoryOverride = URL(fileURLWithPath: tmp + "/fs-store")
+    var r2 = FullScanReport(date: Date(timeIntervalSince1970: 1_800_000_000), host: "h", osVersion: "x", home: h)
+    r2.denied = [h + "/Library/Mail"]; r2.fullDiskAccess = .denied
+    r2.items = [FullItem(section: .unknown, group: "g", title: "A", path: h + "/A", bytes: 5, explain: "", safety: .suggest, removal: FullRemoval.none)]
+    check(FullScanStore.saveReport(r2), "rapor kaydedilir")
+    check(FullScanStore.loadReport() == r2, "rapor aynen geri yüklenir")
+    FullScanStore.savePending(pend)
+    check(FullScanStore.loadPending()?.appVersion == "1.9.20", "bekleyen istek okunur")
+    FullScanStore.clearPending()
+    check(FullScanStore.loadPending() == nil, "bekleyen istek temizlenir")
+    let legacy = #"{"format":1,"appVersion":"1.9.19","date":"2026-12-10T00:00:00Z","host":"h","osVersion":"x","home":"/Users/u","duration":1,"cancelled":false,"items":[],"denied":[],"snapshots":[],"scannedFiles":0,"scannedBytes":0,"notes":[]}"#
+    check((try? FullScanStore.decoder().decode(FullScanReport.self, from: Data(legacy.utf8)))?.fullDiskAccess == nil, "1.9.19 raporu çözülür")
+    FullScanStore.directoryOverride = nil
+}
+
 // MARK: Dil
 do {
     check(L10n.isTurkish, "test ortamı Türkçe")

@@ -136,6 +136,8 @@ struct FullScanReport: Codable, Equatable {
     var scannedFiles: Int = 0
     var scannedBytes: Int64 = 0
     var notes: [String] = []
+    /// Tarama anındaki Tam Disk Erişimi yoklaması (eski raporlarda yok).
+    var fullDiskAccess: FDAStatus?
 
     var reclaimable: Int64 { items.filter { $0.removable && !$0.nested }.reduce(0) { $0 + $1.bytes } }
     var selectedBytes: Int64 { FullRules.selectedBytes(items) }
@@ -149,7 +151,9 @@ struct FullScanReport: Codable, Equatable {
     /// En büyük kazançlar: kaldırılabilir öğeler, büyükten küçüğe.
     func topGains(_ n: Int) -> [FullItem] { Array(items.filter { $0.removable && $0.bytes > 0 }.sorted { $0.bytes > $1.bytes }.prefix(n)) }
     /// Tam Disk Erişimi gerekebilir mi (korunan bir klasöre erişilemedi)?
-    var needsFullDiskAccess: Bool { denied.contains { FullRules.isTCCProtected($0, home: home) } }
+    var needsFullDiskAccess: Bool { FullDiskAccess.promptNeeded(status: fullDiskAccess ?? .unknown, denied: denied, home: home) }
+    /// Erişilemeyenler: izinle açılacaklar / macOS korumalı (normal).
+    var deniedSplit: (fixable: [String], normal: [String]) { FullDiskAccess.classify(denied, status: fullDiskAccess ?? .unknown, home: home) }
 }
 
 // MARK: - Kurallar (saf)
@@ -422,8 +426,11 @@ enum FullRules {
         if let f = r.diskFree, let t = r.diskTotal { out.append(L("Disk: %@ boş / %@", fb(f), fb(t)) + (r.purgeable.map { $0 > 0 ? L(" · temizlenebilir (purgeable) ≈ %@", fb($0)) : "" } ?? "")) }
         out.append(L("Taranan: %@ dosya, %@ · %@ sn", r.scannedFiles, fb(r.scannedBytes), Int(r.duration)) + (r.cancelled ? L(" (durduruldu)") : ""))
         out.append(L("Kaldırılabilir toplam: %@ · önceden seçili (güvenli): %@", fb(r.reclaimable), fb(r.selectedBytes)))
+        if let fda = r.fullDiskAccess { out.append(FullDiskAccess.statusLine(fda)) }
         if !r.denied.isEmpty {
-            out.append(L("⚠ %@ klasöre erişilemedi.", r.denied.count) + (r.needsFullDiskAccess ? L(" Tam Disk Erişimi ver: Sistem Ayarları › Gizlilik ve Güvenlik › Tam Disk Erişimi (Terminal ya da Workstation).") : ""))
+            let sp = r.deniedSplit
+            if !sp.fixable.isEmpty { out.append(L("⚠ %@ klasöre erişilemedi.", sp.fixable.count) + (r.needsFullDiskAccess ? L(" Tam Disk Erişimi ver: Sistem Ayarları › Gizlilik ve Güvenlik › Tam Disk Erişimi (Terminal ya da Workstation).") : "")) }
+            if !sp.normal.isEmpty { out.append(L("%@ klasör macOS korumalı (normal; Tam Disk Erişimi ile de açılmaz).", sp.normal.count)) }
         }
         for n in r.notes { out.append("• " + n) }
         out.append("")

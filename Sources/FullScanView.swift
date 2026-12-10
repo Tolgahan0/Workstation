@@ -14,11 +14,16 @@ final class FullScanModel: ObservableObject {
     @Published var confirming = false
     @Published var expanded: Set<FullSection> = []
     @Published var note: String?
+    /// Canlı Tam Disk Erişimi yoklaması (pencere açılınca, uygulama öne gelince ve her taramada yenilenir).
+    @Published var fda: FDAStatus = .unknown
+    /// İzin istendi ama yeniden açılışta hâlâ yok: tek seferlik düzeltme talimatı.
+    @Published var fdaHint: String?
 
     var onScan: () -> Void = {}
     var onCancel: () -> Void = {}
     var onClean: () -> Void = {}
     var onSave: () -> Void = {}
+    var onGrantFDA: () -> Void = {}
 
     var busy: Bool { scanning || cleaning }
 
@@ -83,6 +88,7 @@ private struct FullScanHeader: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(L("Tam disk taraması")).font(.system(size: 16, weight: .bold))
                     Text(diskLine).font(.system(size: 11)).foregroundColor(.secondary)
+                    FDAStatusLine(model: model)
                 }
                 Spacer()
                 if model.busy {
@@ -181,21 +187,7 @@ private struct FullScanSummary: View {
                 SafetyBadge(safety: .caution); Text(L("silinebilir ama emin ol")).font(.system(size: 10)).foregroundColor(.secondary)
                 SafetyBadge(safety: .suggest); Text(L("öneri / yalnızca rapor")).font(.system(size: 10)).foregroundColor(.secondary)
             }
-            if !report.denied.isEmpty {
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "lock.shield").foregroundColor(.orange)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(L("%@ klasöre erişilemedi; boyutları eksik olabilir.", report.denied.count)).font(.system(size: 11, weight: .semibold))
-                        Text(report.denied.prefix(4).map { PathGuard.display($0, home: report.home) }.joined(separator: " · ")).font(.system(size: 10)).foregroundColor(.secondary).lineLimit(2)
-                        if report.needsFullDiskAccess {
-                            Button(L("Tam Disk Erişimi ver…")) {
-                                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
-                            }.controlSize(.small)
-                        }
-                    }
-                }
-                .padding(8).background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.08)))
-            }
+            FDADeniedBox(model: model, report: report)
             ForEach(report.notes, id: \.self) { n in Text("• " + n).font(.system(size: 10)).foregroundColor(.secondary) }
         }
         .padding(12)
@@ -353,6 +345,63 @@ private struct FullScanFooter: View {
                 Text(L("Seçili: %@ · %@ öğe", CleanerRules.formatBytes(report.selectedBytes), sel.count)).font(.system(size: 11)).foregroundColor(.secondary)
                 Button(action: { model.confirming = true }) { Label(L("Seçilenleri temizle"), systemImage: "sparkles") }
                     .disabled(sel.isEmpty || model.busy).controlSize(.large)
+            }
+        }
+    }
+}
+
+/// "Tam Disk Erişimi: var / yok" — canlı yoklama.
+struct FDAStatusLine: View {
+    @ObservedObject var model: FullScanModel
+    var body: some View {
+        let c: Color = model.fda == .granted ? .green : (model.fda == .denied ? .orange : .secondary)
+        HStack(spacing: 4) {
+            Circle().fill(c).frame(width: 7, height: 7)
+            Text(FullDiskAccess.statusLine(model.fda)).font(.system(size: 11, weight: .medium)).foregroundColor(c)
+        }
+    }
+}
+
+/// Erişilemeyen klasörler: izinle açılacaklar (yalnızca izin yoksa "ver…" düğmesi) ve macOS korumalı olanlar (normal).
+struct FDADeniedBox: View {
+    @ObservedObject var model: FullScanModel
+    let report: FullScanReport
+
+    var status: FDAStatus { model.fda == .unknown ? (report.fullDiskAccess ?? .unknown) : model.fda }
+
+    var body: some View {
+        let split = FullDiskAccess.classify(report.denied, status: report.fullDiskAccess ?? status, home: report.home)
+        let prompt = FullDiskAccess.promptNeeded(status: status, denied: report.denied, home: report.home)
+        VStack(alignment: .leading, spacing: 6) {
+            if !split.fixable.isEmpty {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "lock.shield").foregroundColor(.orange)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(L("%@ klasöre erişilemedi; boyutları eksik olabilir.", split.fixable.count)).font(.system(size: 11, weight: .semibold))
+                        Text(split.fixable.prefix(4).map { PathGuard.display($0, home: report.home) }.joined(separator: " · ")).font(.system(size: 10)).foregroundColor(.secondary).lineLimit(2)
+                        if prompt {
+                            Text(L("İzni verdikten sonra macOS Workstation'ı yeniden açar; son sonuçlar korunur ve tarama kendiliğinden yeniden çalışır."))
+                                .font(.system(size: 10)).foregroundColor(.secondary)
+                            Button(L("Tam Disk Erişimi ver…"), action: model.onGrantFDA).controlSize(.small)
+                        } else if status == .granted {
+                            Text(L("Tam Disk Erişimi artık var; eksik boyutlar için yeniden tara.")).font(.system(size: 10)).foregroundColor(.secondary)
+                        }
+                        if let h = model.fdaHint {
+                            Text(h).font(.system(size: 10, weight: .medium)).foregroundColor(.orange).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                .padding(8).background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.08)))
+            }
+            if !split.normal.isEmpty {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "lock").foregroundColor(.secondary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L("%@ klasör macOS korumalı, normal", split.normal.count)).font(.system(size: 11, weight: .semibold))
+                        Text(split.normal.prefix(3).map { PathGuard.display($0, home: report.home) }.joined(separator: " · ")).font(.system(size: 10)).foregroundColor(.secondary).lineLimit(1)
+                    }
+                }
+                .padding(8).background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.04)))
             }
         }
     }

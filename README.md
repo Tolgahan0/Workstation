@@ -264,7 +264,7 @@ Tests/run-tests.sh                 # çekirdek testleri (macOS ya da Linux)
 - **Yeni sürüm yayınlamak:** `VERSION`'ı artır, `scripts/version.sh sync` çalıştır, commit'le, sonra
 
   ```bash
-  git tag v1.9.19 && git push origin v1.9.19
+  git tag v1.9.20 && git push origin v1.9.20
   ```
 
   GitHub Actions ([`release.yml`](.github/workflows/release.yml)) testleri çalıştırır, evrensel derler ve sürüme `Workstation-<sürüm>.dmg`, `.zip`, `SHA256SUMS.txt` ve `latest.json` ekler. Sürüm adında `-` varsa (ör. `v1.9.0-beta.1`) beta olarak yayınlanır.
@@ -329,6 +329,14 @@ Aynı komut kısayolları da yeniler. Atlamak için `WORKSTATION_NO_CLIP=1`, kal
 Tarama hiçbir şeyi silmez; `workstation clean --full --save` raporu Masaüstü'ne kaydeder.
 
 **Ekranlar:** BetterDisplay Pro'nun süresi dolduğunda (CLI "Pro required" der) Workstation bunu fark eder ve HP'yi macOS'un kendi yöntemiyle kapatır; kapatma sonrası oluşabilecek aynalamayı geri alır ve başarısız kapatmaları 10 dakika boyunca tekrar denemez.
+
+## 1.9.20
+
+- **Tam Disk Erişimi döngüsü düzeltildi.** Neden: sürümler ad-hoc imzalanıyordu; macOS'un izin kaydı (TCC) yalnızca o sürümün cdhash'ine bağlıydı ve her güncellemede düşüyordu (1.9.18'de izinli tarama: erişilemeyen 0; 1.9.19'a geçince: 300). Sistem Ayarları'nda anahtar açık görünse de eski kayıt kullanılıyor, her değişiklikte macOS uygulamayı "Çık ve Yeniden Aç" ile kapatıyordu.
+- **Kalıcı imza:** sürümler artık kendinden imzalı "Workstation Code Signing" sertifikasıyla imzalanır; tanımlı gereksinim `identifier "com.tolgahanayaz.workstationmode" and certificate root = H"568207cf…"` sürümden sürüme aynı kalır, izinler güncellemelerde korunur (bkz. `scripts/signing.sh`; CI'da sertifika yoksa derleme durur).
+- **Güvenilir yoklama:** izin, `~/Library/Application Support/com.apple.TCC/TCC.db` okunarak anlaşılır (EPERM saymak yerine). Tarama penceresinde "Tam Disk Erişimi: var / yok" satırı. İzin varken asla sorulmaz; izin varken hâlâ okunamayan klasörler "macOS korumalı, normal" olarak ayrı gösterilir.
+- **Sürdürme:** son tarama raporu diske kaydedilir ve açılışta geri yüklenir. "Tam Disk Erişimi ver…" sonrası macOS uygulamayı yeniden açınca izin geldiyse tarama önceki sonuçlar görünürken kendiliğinden yeniden çalışır; gelmediyse döngüye girmeden tek seferlik düzeltme anlatılır.
+- **Bir kez yapılacak:** 1.9.20'ye geçince Sistem Ayarları › Gizlilik ve Güvenlik › Tam Disk Erişimi'nde Workstation'ı "–" ile kaldırıp "+" ile `/Applications/Workstation.app`'i yeniden ekleyin. Sonraki güncellemelerde gerekmez.
 
 ## 1.9.19
 

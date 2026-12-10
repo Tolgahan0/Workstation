@@ -36,6 +36,8 @@ final class FullScanner {
     var maxRecordDepth = 9
     var tempDir: String = NSTemporaryDirectory()
     var usedBytesEstimate: Int64 = 0
+    /// Tam Disk Erişimi yoklaması (testlerde sabitlenir).
+    var fdaProbe: ((String) -> FDAStatus)? = nil
 
     private(set) var dirs: [String: DirStat] = [:]
     private var bigFiles: [(path: String, bytes: Int64, mtime: Int)] = []
@@ -106,6 +108,7 @@ final class FullScanner {
         }
         report.items = items.filter { $0.bytes > 0 || !$0.removable || $0.removal != .trash }
         report.denied = Array(denied.prefix(300))
+        report.fullDiskAccess = (fdaProbe ?? { FullDiskAccess.probe(home: $0) })(home)
         report.scannedFiles = scannedFiles
         report.scannedBytes = scannedBytes
         report.snapshots = snapshots

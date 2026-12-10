@@ -23,6 +23,14 @@ enum L10n {
 
     static let en: [String: String] = [
         "Tam tarama": "Full scan",
+        "Tam Disk Erişimi: var": "Full Disk Access: on",
+        "Tam Disk Erişimi: yok": "Full Disk Access: off",
+        "Tam Disk Erişimi: bilinmiyor": "Full Disk Access: unknown",
+        "%@ klasör macOS korumalı, normal": "%@ folders are protected by macOS (normal)",
+        "%@ klasör macOS korumalı (normal; Tam Disk Erişimi ile de açılmaz).": "%@ folders are protected by macOS (normal; Full Disk Access does not open them).",
+        "İzni verdikten sonra macOS Workstation'ı yeniden açar; son sonuçlar korunur ve tarama kendiliğinden yeniden çalışır.": "After you grant it, macOS reopens Workstation; the last results are kept and the scan reruns by itself.",
+        "Tam Disk Erişimi artık var; eksik boyutlar için yeniden tara.": "Full Disk Access is on now; rescan to fill in the missing sizes.",
+        "Sistem Ayarları › Gizlilik ve Güvenlik › Tam Disk Erişimi'nde Workstation açık görünse de macOS eski (önceki sürümün imzasına ait) kaydı kullanıyor. Workstation'ı seçip '–' ile kaldırın, '+' ile /Applications/Workstation.app'i yeniden ekleyip açın. Bu bir kez gerekir; 1.9.20'den sonraki güncellemelerde izin korunur.": "Workstation may look enabled in System Settings › Privacy & Security › Full Disk Access, but macOS is using the old entry tied to the previous version's signature. Select Workstation, remove it with '–', then add /Applications/Workstation.app again with '+' and turn it on. This is needed once; from 1.9.20 on, updates keep the permission.",
         "Günlük dosyaları": "Log files",
         "Belgeler (PDF, Word, Pages…)": "Documents (PDF, Word, Pages…)",
         "Günlük ve belge dosyaları": "Log and document files",

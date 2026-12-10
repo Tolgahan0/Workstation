@@ -36,6 +36,11 @@ jobs:
         run: Tests/run-tests.sh
 
       - name: Derle (arm64 + x86_64)
+        # Kalıcı imza kimliği: TCC (Tam Disk Erişimi) izinleri güncellemelerde korunur (bkz. scripts/signing.sh).
+        env:
+          WS_SIGNING_P12: ${{ secrets.WS_SIGNING_P12 }}
+          WS_SIGNING_P12_PASSWORD: ${{ secrets.WS_SIGNING_P12_PASSWORD }}
+          WS_REQUIRE_STABLE_SIGNATURE: "1"
         run: ./build.sh --universal --version "$VERSION" --build "$BUILD_NUM"
 
       - name: Sürüm notları

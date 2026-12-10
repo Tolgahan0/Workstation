@@ -111,8 +111,20 @@ else
   warn "Simge oluşturulamadı (varsayılan simge kullanılır): $(tail -n 3 "$TMP/makeicon.log" 2>/dev/null)"
 fi
 
-info "Ad-hoc imzalanıyor…"
-[[ -f "$STAGE/Contents/Resources/wm-fanhelper" ]] && codesign --force -s - "$STAGE/Contents/Resources/wm-fanhelper"
-codesign --force --deep -s - "$STAGE"
+# Kalıcı kimlikle imza (bkz. scripts/signing.sh): tanımlı gereksinim sürümden sürüme aynı kalır,
+# böylece Tam Disk Erişimi gibi macOS izinleri güncellemelerde düşmez. Sertifika yoksa ad-hoc.
+WS_SIGN_ID="-"; WS_SIGN_KEYCHAIN=""
+if [[ "${WS_ADHOC:-0}" != "1" ]]; then eval "$("$ROOT/scripts/signing.sh" setup)"; fi
+SIGN_ARGS=(--force -s "$WS_SIGN_ID")
+[[ -n "$WS_SIGN_KEYCHAIN" ]] && SIGN_ARGS+=(--keychain "$WS_SIGN_KEYCHAIN")
+if [[ "$WS_SIGN_ID" == "-" ]]; then info "Ad-hoc imzalanıyor…"; else info "Workstation sertifikasıyla imzalanıyor ($WS_SIGN_ID)…"; fi
+[[ -f "$STAGE/Contents/Resources/wm-fanhelper" ]] && codesign "${SIGN_ARGS[@]}" "$STAGE/Contents/Resources/wm-fanhelper"
+codesign "${SIGN_ARGS[@]}" --deep "$STAGE"
+"$ROOT/scripts/signing.sh" cleanup "$WS_SIGN_KEYCHAIN"
 codesign --verify --deep --strict "$STAGE"
+DR="$(codesign -d -r- "$STAGE" 2>&1 | sed -n 's/^designated => //p')"
+info "Tanımlı gereksinim: $DR"
+if [[ "${WS_REQUIRE_STABLE_SIGNATURE:-0}" == "1" && "$DR" == *cdhash* ]]; then
+  echo "✖ Sürüm imzası ad-hoc (cdhash) — TCC izinleri güncellemede düşer. WS_SIGNING_P12 gizlisini ayarla." >&2; exit 1
+fi
 ok "Hazır: $STAGE ($("$PB" -c 'Print :CFBundleShortVersionString' "$STAGE/Contents/Info.plist"))"

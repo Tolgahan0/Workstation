@@ -10,7 +10,71 @@ extension AppDelegate {
         m.onCancel = { [weak self] in self?.fullScanCancel?.cancel() }
         m.onClean = { [weak self] in self?.cleanFullScanSelection() }
         m.onSave = { [weak self] in self?.saveFullScanReport() }
+        m.onGrantFDA = { [weak self] in self?.requestFullDiskAccess() }
         panelModel.cleaner.onOpenFullScan = { [weak self] in self?.openFullScanWindow(start: false) }
+        // Son rapor diskten geri yüklenir (yeniden açılışta sonuçlar kaybolmaz).
+        if m.report == nil, let r = FullScanStore.loadReport() { m.report = r }
+        m.fda = FullDiskAccess.probe()
+        Log.info(FullDiskAccess.statusLine(m.fda))
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.refreshFullDiskAccess()
+        }
+        resumeAfterFullDiskAccessGrant()
+    }
+
+    static let fdaOneTimeFix = "Sistem Ayarları › Gizlilik ve Güvenlik › Tam Disk Erişimi'nde Workstation açık görünse de macOS eski (önceki sürümün imzasına ait) kaydı kullanıyor. Workstation'ı seçip '–' ile kaldırın, '+' ile /Applications/Workstation.app'i yeniden ekleyip açın. Bu bir kez gerekir; 1.9.20'den sonraki güncellemelerde izin korunur."
+
+    func refreshFullDiskAccess() {
+        let s = FullDiskAccess.probe()
+        if s != fullScan.fda {
+            Log.info("Tam Disk Erişimi değişti: \(FullDiskAccess.statusLine(s))")
+            fullScan.fda = s
+        }
+        if s == .granted {
+            fullScan.fdaHint = nil
+            // macOS yeniden başlatmadan izin verildiyse de sürdür.
+            if FDAResume.decide(pending: FullScanStore.loadPending(), status: s) == .rescan {
+                FullScanStore.clearPending()
+                Log.info("Tam Disk Erişimi verildi; tam tarama yeniden başlıyor (önceki sonuçlar korunuyor)")
+                if !fullScan.busy { startFullScan() }
+            }
+        }
+    }
+
+    /// "Tam Disk Erişimi ver…": rapor zaten diskte; bekleyen isteği kaydet ve Sistem Ayarları'nı aç.
+    /// macOS izin değişince "Çık ve Yeniden Aç" der; yeni süreç resumeAfterFullDiskAccessGrant ile sürdürür.
+    func requestFullDiskAccess() {
+        let prev = FullScanStore.loadPending()
+        let attempts = (prev.map { FDAResume.decide(pending: $0, status: .denied) != .none } ?? false) ? (prev!.attempts + 1) : 1
+        let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+        FullScanStore.savePending(FDAResumeState(requestedAt: Date(), appVersion: v, attempts: attempts))
+        if let r = fullScan.report { FullScanStore.saveReport(r) }
+        if attempts >= 2 { fullScan.fdaHint = L(AppDelegate.fdaOneTimeFix) }
+        Log.info("Tam Disk Erişimi istendi (deneme \(attempts)); Sistem Ayarları açılıyor")
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
+    }
+
+    /// Yeniden açılışta: izin geldiyse önceki sonuçları göstererek taramayı otomatik yeniden çalıştır;
+    /// gelmediyse döngüye girmeden tek seferlik düzeltmeyi göster.
+    func resumeAfterFullDiskAccessGrant() {
+        let pending = FullScanStore.loadPending()
+        switch FDAResume.decide(pending: pending, status: fullScan.fda) {
+        case .none:
+            if pending != nil { FullScanStore.clearPending() }
+        case .rescan:
+            FullScanStore.clearPending()
+            Log.info("Tam Disk Erişimi verildi; tam tarama kendiliğinden yeniden başlıyor (önceki sonuçlar korunuyor)")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                guard let self = self else { return }
+                self.openFullScanWindow(start: true)
+                self.fullScan.note = nil
+            }
+        case .stillMissing:
+            FullScanStore.clearPending()
+            Log.info("Tam Disk Erişimi istendi ama hâlâ yok (eski imza kaydı olabilir); otomatik tarama yapılmadı")
+            fullScan.fdaHint = L(AppDelegate.fdaOneTimeFix)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.openFullScanWindow(start: false) }
+        }
     }
 
     func openFullScanWindow(start: Bool) {
@@ -62,8 +126,12 @@ extension AppDelegate {
             }
             var r = s.scan()
             r.appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
-            Log.info("Tam disk taraması bitti: \(r.items.count) öğe, kaldırılabilir \(CleanerRules.formatBytes(r.reclaimable)), güvenli seçili \(CleanerRules.formatBytes(r.selectedBytes)), \(Int(r.duration)) sn, erişilemeyen \(r.denied.count)")
+            let split = r.deniedSplit
+            Log.info("Tam disk taraması bitti: \(r.items.count) öğe, kaldırılabilir \(CleanerRules.formatBytes(r.reclaimable)), güvenli seçili \(CleanerRules.formatBytes(r.selectedBytes)), \(Int(r.duration)) sn, erişilemeyen \(r.denied.count) (izinle açılacak \(split.fixable.count), macOS korumalı \(split.normal.count)) · \(FullDiskAccess.statusLine(r.fullDiskAccess ?? .unknown))")
+            if !r.cancelled { FullScanStore.saveReport(r) }
             DispatchQueue.main.async {
+                if let f = r.fullDiskAccess { m.fda = f }
+                if r.fullDiskAccess == .granted { m.fdaHint = nil }
                 m.scanning = false
                 m.report = r
                 m.expanded = []
