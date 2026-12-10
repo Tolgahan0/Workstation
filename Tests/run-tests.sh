@@ -13,7 +13,7 @@ export WORKSTATION_LOG_FILE="$OUT/test.log"
 CORE=()
 for f in L10n Shell Models SMC KeepAwake URLRoute Schedule Notifier SystemStats Profiles PowerManager NetworkInfo \
          AutoSwitch AudioControl BetterDisplayInstaller BrightnessCoalescer FanControl \
-         CleanerCore CleanerScanner CleanerExecutor CleanerCLI AppCleanup UpdateCore Updater PhysicalDisplayController ResourceCore LocalInput ClientLink ScreenSharingLink ConnectionStatus ClipboardBridgeCore DisplayHealth FullScanCore FullScanner FullScanUnknowns FullScanExecutor FullScanCLI FullDiskAccess HeadlessSimulators; do
+         CleanerCore CleanerScanner CleanerExecutor CleanerCLI AppCleanup UpdateCore Updater PhysicalDisplayController ResourceCore LocalInput ClientLink ScreenSharingLink ConnectionStatus ClipboardBridgeCore DisplayHealth FullScanCore FullScanner FullScanUnknowns FullScanExecutor FullScanCLI FullDiskAccess SafeAreas FullScanAreas HeadlessSimulators; do
   CORE+=("$ROOT/Sources/$f.swift")
 done
 "${SWIFTC[@]}" -swift-version 5 "${CORE[@]}" "$ROOT/Tests/CleanerTests/main.swift" -o "$OUT/cleaner-tests"

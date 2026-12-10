@@ -88,6 +88,8 @@ struct FullItem: Codable, Identifiable, Equatable {
     var nested = false
     /// Satırdaki ek düğme (Finder'da göster / uygulamayı aç).
     var action: FullItemAction? = nil
+    /// "Güvenli temizlik" alanı (Docker / simülatörler / yapay zekâ); varsa öğe o kartta gösterilir.
+    var area: SafeArea? = nil
 
     var removable: Bool { removal.isRemovable }
     var allPaths: [String] { paths.isEmpty ? (path.map { [$0] } ?? []) : paths }
@@ -138,16 +140,29 @@ struct FullScanReport: Codable, Equatable {
     var notes: [String] = []
     /// Tarama anındaki Tam Disk Erişimi yoklaması (eski raporlarda yok).
     var fullDiskAccess: FDAStatus?
+    /// Docker motoru ve sanal disk durumu (Docker kartı için).
+    var docker: DockerStatus?
 
     var reclaimable: Int64 { items.filter { $0.removable && !$0.nested }.reduce(0) { $0 + $1.bytes } }
     var selectedBytes: Int64 { FullRules.selectedBytes(items) }
     var selectedItems: [FullItem] { items.filter { $0.removable && $0.selected } }
 
-    func items(in s: FullSection) -> [FullItem] { items.filter { $0.section == s }.sorted { $0.bytes > $1.bytes } }
+    func items(in s: FullSection) -> [FullItem] { items.filter { $0.section == s && $0.area == nil }.sorted { $0.bytes > $1.bytes } }
+    /// Güvenli temizlik alanının öğeleri: önce güvenliler, sonra büyükten küçüğe.
+    func items(area a: SafeArea) -> [FullItem] {
+        items.filter { $0.area == a }.sorted { ($0.safety.rank, -$0.bytes) < ($1.safety.rank, -$1.bytes) }
+    }
+    /// Alanda kaldırılabilir toplam (güvenli / dikkat) ve seçili toplam.
+    func areaTotals(_ a: SafeArea) -> (safe: Int64, caution: Int64, suggest: Int64, selected: Int64) {
+        let list = items.filter { $0.area == a && !$0.nested }
+        func sum(_ f: (FullItem) -> Bool) -> Int64 { list.filter(f).reduce(0) { $0 + $1.bytes } }
+        return (sum { $0.removable && $0.safety == .safe }, sum { $0.removable && $0.safety == .caution }, sum { $0.safety == .suggest },
+                FullRules.selectedBytes(items.filter { $0.area == a }))
+    }
     /// Bölümde kaldırılabilir toplam (rapor-only öğeler sayılmaz).
-    func total(_ s: FullSection) -> Int64 { items.filter { $0.section == s && $0.removable && !$0.nested }.reduce(0) { $0 + $1.bytes } }
+    func total(_ s: FullSection) -> Int64 { items.filter { $0.section == s && $0.area == nil && $0.removable && !$0.nested }.reduce(0) { $0 + $1.bytes } }
     /// Bölümde görülen toplam (rapor-only dahil).
-    func seen(_ s: FullSection) -> Int64 { items.filter { $0.section == s && !$0.nested }.reduce(0) { $0 + $1.bytes } }
+    func seen(_ s: FullSection) -> Int64 { items.filter { $0.section == s && $0.area == nil && !$0.nested }.reduce(0) { $0 + $1.bytes } }
     /// En büyük kazançlar: kaldırılabilir öğeler, büyükten küçüğe.
     func topGains(_ n: Int) -> [FullItem] { Array(items.filter { $0.removable && $0.bytes > 0 }.sorted { $0.bytes > $1.bytes }.prefix(n)) }
     /// Tam Disk Erişimi gerekebilir mi (korunan bir klasöre erişilemedi)?
@@ -407,6 +422,13 @@ enum FullRules {
     }
 
     /// macOS gizlilik (TCC) korumalı klasörler: erişilemezse Tam Disk Erişimi önerilir.
+    /// macOS hizmetlerinin kendi yönettiği önbellekler (~/Library/Caches altında): buradan silinmez.
+    static let systemDaemonCacheNames: Set<String> = ["CloudKit", "GeoServices", "FamilyCircle", "PassKit", "Metadata", "MobileAsset",
+                                                      "AMSDataMigratorTool", "SpeechModelCache", "TemporaryItems"]
+    static func isSystemDaemonCache(_ bundle: String) -> Bool {
+        bundle.hasPrefix("com.apple.") || systemDaemonCacheNames.contains(bundle)
+    }
+
     static func isTCCProtected(_ path: String, home: String) -> Bool {
         let rel = PathGuard.display(path, home: home)
         let prefixes = ["~/Library/Mail", "~/Library/Messages", "~/Library/Safari", "~/Library/Containers", "~/Library/Group Containers",

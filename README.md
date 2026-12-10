@@ -264,7 +264,7 @@ Tests/run-tests.sh                 # çekirdek testleri (macOS ya da Linux)
 - **Yeni sürüm yayınlamak:** `VERSION`'ı artır, `scripts/version.sh sync` çalıştır, commit'le, sonra
 
   ```bash
-  git tag v1.9.20 && git push origin v1.9.20
+  git tag v1.9.21 && git push origin v1.9.21
   ```
 
   GitHub Actions ([`release.yml`](.github/workflows/release.yml)) testleri çalıştırır, evrensel derler ve sürüme `Workstation-<sürüm>.dmg`, `.zip`, `SHA256SUMS.txt` ve `latest.json` ekler. Sürüm adında `-` varsa (ör. `v1.9.0-beta.1`) beta olarak yayınlanır.
@@ -329,6 +329,14 @@ Aynı komut kısayolları da yeniler. Atlamak için `WORKSTATION_NO_CLIP=1`, kal
 Tarama hiçbir şeyi silmez; `workstation clean --full --save` raporu Masaüstü'ne kaydeder.
 
 **Ekranlar:** BetterDisplay Pro'nun süresi dolduğunda (CLI "Pro required" der) Workstation bunu fark eder ve HP'yi macOS'un kendi yöntemiyle kapatır; kapatma sonrası oluşabilecek aynalamayı geri alır ve başarısız kapatmaları 10 dakika boyunca tekrar denemez.
+
+## 1.9.21
+
+- **"0 B temizlendi" hatası düzeltildi.** (1) Araç komutları uygulamanın çalışma klasörü olan salt okunur `/` içinde çalışıyordu; `pnpm store prune` oraya geçici dosya yazmaya çalışıp `EROFS` veriyordu — artık ev klasöründe çalışır. (2) Bir klasörün içinde tek bir açık dosya bile olsa (Chrome, Codex, macOS hizmetleri önbelleklerini hep açık tutar) bütün klasör atlanıyordu — artık yalnızca açık dosyalar yerinde kalır, gerisi Çöp'e gider ve kaç dosyanın bırakıldığı yazılır. (3) Araçların kendi temizlik komutları (pnpm, uv, docker, simctl) açık dosya yüzünden atlanmaz. (4) uv için `uv cache clean` yerine `uv cache prune` (çalışan uvx araçlarının dosyaları kalır). Sonuçta Çöp'e taşınan, araçla silinen ve diskteki gerçek boş alan değişimi ayrı ayrı gösterilir.
+- **macOS hizmeti önbellekleri** (CloudKit, GeoServices, mediaanalysisd ve tüm `com.apple.*`) artık silinmez ve seçili gelmez: sistem bunları kendisi yönetir, disk dolunca kendisi boşaltır ve silinince hemen yeniden yazar. Açık uygulama tespiti iyileşti ("Google" → Chrome, "Codex" → Codex): açık uygulamanın önbelleği "dikkat" olur.
+- **Güvenli temizlik: Docker** — Docker Desktop / OrbStack / Colima algılanır. Docker kapalıysa sanal disk boyutu gösterilir ve "Docker'ı başlat ve tara" ile açılıp hazır olunca önizleme yapılır (daha önce kapalıysa temizlikten sonra ya da 15 dakika içinde yeniden kapatılır). Güvenli: sarkan imajlar, 7 günden eski küçük durmuş kapsayıcılar, kullanılmayan ağlar, derleme önbelleği. Dikkat: kullanılmayan etiketli imajlar, içine 100 MB'tan fazla yazılmış durmuş kapsayıcılar. Birimler yalnızca listelenir. Gerçek açılan alan Docker'ın kendi çıktısından okunur; Docker.raw'ın küçülmesi hakkında not.
+- **Güvenli temizlik: Simülatörler** — kullanılamayan simülatörler (`simctl delete unavailable`), simülatör önbelleği, SwiftUI önizleme ve test cihazları, eski cihaz desteği güvenli; eski iOS sürümleri ve 30 günden uzun süredir açılmamış cihazlar "dikkat". Her platformda en son kullanılan cihaz kalır; açık simülatörler asla silinmez/sıfırlanmaz.
+- **Güvenli temizlik: Yapay zekâ önbellekleri** — yarım indirmeler ve kilit dosyaları, Hugging Face eski revizyonları, Codex'in eski sürümleri/çalışma zamanları (güncel olan kalır), eski Cursor günlükleri güvenli; modeller (HF, Ollama, LM Studio) hiçbir zaman önceden seçilmez, Ollama modelleri yalnızca öneri ve kaç gündür kullanılmadığıyla.
 
 ## 1.9.20
 

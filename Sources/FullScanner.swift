@@ -36,6 +36,11 @@ final class FullScanner {
     var maxRecordDepth = 9
     var tempDir: String = NSTemporaryDirectory()
     var usedBytesEstimate: Int64 = 0
+    /// Testler: dış komut çıktısı (araç, argümanlar) → stdout; nil dönerse komut başarısız sayılır. Ayarlanmamışsa gerçek komut.
+    var commandOutput: ((String, [String]) -> String?)? = nil
+    /// Docker motoru algılama (testlerde sabitlenir).
+    var dockerFileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+    var dockerStatus: DockerStatus?
     /// Tam Disk Erişimi yoklaması (testlerde sabitlenir).
     var fdaProbe: ((String) -> FDAStatus)? = nil
 
@@ -47,9 +52,9 @@ final class FullScanner {
     private var denied: [String] = []
     private var scannedFiles = 0
     private var scannedBytes: Int64 = 0
-    private var items: [FullItem] = []
+    var items: [FullItem] = []
     var covered: [String: Int64] = [:]
-    private var notes: [String] = []
+    var notes: [String] = []
     private var snapshots: [String] = []
     private var logFiles: [(path: String, bytes: Int64, mtime: Int)] = []
     private var docFiles: [(path: String, bytes: Int64, mtime: Int, group: String)] = []
@@ -93,6 +98,7 @@ final class FullScanner {
             (L("Paket yöneticileri"), collectPackages),
             (L("Sürüm yöneticileri"), collectVersions),
             (L("Yapay zekâ araçları"), collectAI),
+            (L("Yapay zekâ önbellekleri"), collectAIArea),
             (L("Docker ve sanal makineler"), collectContainersVMs),
             (L("Proje derleme çıktıları"), collectProjects),
             (L("Günlük ve belge dosyaları"), collectLogsAndDocuments),
@@ -106,8 +112,10 @@ final class FullScanner {
             progress(step.0 + "…", 0.85 + 0.15 * Double(i) / Double(steps.count))
             step.1()
         }
-        report.items = items.filter { $0.bytes > 0 || !$0.removable || $0.removal != .trash }
         report.denied = Array(denied.prefix(300))
+        assignAreas()
+        report.items = items.filter { $0.bytes > 0 || !$0.removable || $0.removal != .trash }
+        report.docker = dockerStatus
         report.fullDiskAccess = (fdaProbe ?? { FullDiskAccess.probe(home: $0) })(home)
         report.scannedFiles = scannedFiles
         report.scannedBytes = scannedBytes
@@ -251,9 +259,9 @@ final class FullScanner {
     // MARK: - Yardımcılar
 
     func h(_ rel: String) -> String { home + "/" + rel }
-    private let fm = FileManager.default
+    let fm = FileManager.default
 
-    private func exists(_ p: String) -> Bool { fm.fileExists(atPath: p) }
+    func exists(_ p: String) -> Bool { fm.fileExists(atPath: p) }
     func isDir(_ p: String) -> Bool { var d: ObjCBool = false; return fm.fileExists(atPath: p, isDirectory: &d) && d.boolValue }
     func isSymlink(_ p: String) -> Bool { (try? fm.attributesOfItem(atPath: p)[.type] as? FileAttributeType) == .typeSymbolicLink }
 
@@ -270,7 +278,7 @@ final class FullScanner {
         return (r.bytes, r.newest)
     }
 
-    private func accessDate(_ p: String) -> Date? {
+    func accessDate(_ p: String) -> Date? {
         let u = URL(fileURLWithPath: p)
         let v = try? u.resourceValues(forKeys: [.contentAccessDateKey, .contentModificationDateKey])
         return [v?.contentAccessDate, v?.contentModificationDate].compactMap { $0 }.max()
@@ -328,7 +336,7 @@ final class FullScanner {
         return true
     }
 
-    private func tool(_ name: String) -> String? {
+    func tool(_ name: String) -> String? {
         if name.hasPrefix("/") { return fm.isExecutableFile(atPath: name) ? name : nil }
         if let p = tools.find(name) { return p }
         for d in [h(".pyenv/bin"), h(".rbenv/bin"), h(".asdf/bin"), h(".goenv/bin"), h(".rvm/bin"), h(".local/share/fnm"),
@@ -340,13 +348,20 @@ final class FullScanner {
         return nil
     }
 
+    /// Komut çıktısı (başarılıysa stdout). Testlerde `commandOutput`.
+    func output(_ name: String, _ args: [String], timeout: TimeInterval = 30) -> String? {
+        if let f = commandOutput { return f(name, args) }
+        guard let r = run(name, args, timeout: timeout), r.succeeded else { return nil }
+        return r.stdout
+    }
+
     func run(_ name: String, _ args: [String], timeout: TimeInterval = 30) -> CommandResult? {
         guard runTools, let exe = tool(name) else { return nil }
         return Shell.run(exe, args, timeout: timeout, environment: tools.environment)
     }
 
     /// Basit kural: kalıba uyan her yol bir öğe.
-    private func rule(_ s: FullSection, _ group: String, _ rel: String, title: String? = nil, _ explain: String,
+    func rule(_ s: FullSection, _ group: String, _ rel: String, title: String? = nil, _ explain: String,
                       _ safety: FullSafety, _ removal: FullRemoval = .trash, minBytes: Int64 = 1_000_000, note: String = "") {
         for p in glob(rel) {
             if isSymlink(p) { continue }
@@ -487,60 +502,11 @@ final class FullScanner {
         rule(.ide, "Xcode", "Library/Developer/Xcode/Archives/*", title: L("Arşivler {name}"),
              L("Yayınladığın uygulamaların arşivleri (sembol dosyaları dahil). Çökme raporlarını çözmek için gerekebilir; emin değilsen sakla."), .caution)
         // Cihaz desteği klasörleri: collectDeviceSupport (sürüm klasörü düzeyinde, bağlı cihazlara göre).
-        rule(.ide, "Xcode", "Library/Developer/CoreSimulator/Caches", title: L("Simülatör önbelleği"), L("Simülatör ilk açılışta yeniden oluşturur."), .safe)
-        rule(.ide, "Xcode", "Library/Developer/Xcode/UserData/Previews", title: L("SwiftUI önizleme simülatörleri"), L("Önizleme için oluşturulan geçici simülatörler; yeniden oluşturulur."), .safe)
         rule(.ide, "Xcode", "Library/Developer/Xcode/iOS Device Logs", title: L("Cihaz günlükleri"), L("Bağlı cihazlardan alınan eski günlükler."), .safe)
         rule(.ide, "Xcode", "Library/Developer/Xcode/DocumentationCache", title: L("Belge önbelleği"), L("Xcode belge önbelleği."), .safe)
         rule(.ide, "Xcode", "Library/Caches/com.apple.dt.Xcode", title: L("Xcode önbelleği"), L("Xcode'un genel önbelleği."), .safe)
-        rule(.ide, "Xcode", "Library/Developer/XCTestDevices", title: L("Test cihazları"), L("Paralel test için kopyalanan simülatörler; yeniden oluşturulur."), .safe)
 
-        if runTools, let r = run("/usr/bin/xcrun", ["simctl", "list", "devices", "unavailable", "-j"], timeout: 30), r.succeeded,
-           let obj = try? JSONSerialization.jsonObject(with: Data(r.stdout.utf8)) as? [String: Any], let devs = obj["devices"] as? [String: Any] {
-            var b: Int64 = 0
-            var n = 0
-            for (_, v) in devs { for d in (v as? [[String: Any]]) ?? [] { if let u = d["udid"] as? String { n += 1; b += size(h("Library/Developer/CoreSimulator/Devices/" + u)).bytes } } }
-            if n > 0 {
-                add(FullItem(section: .ide, group: "Xcode", title: L("Kullanılamayan simülatörler (%@)", n), path: nil, bytes: b,
-                             explain: L("Artık kurulu olmayan iOS sürümlerine ait simülatörler; Xcode'un kendi komutuyla silinir."),
-                             safety: .safe, removal: .command(tool: "/usr/bin/xcrun", args: ["simctl", "delete", "unavailable"], fallbackTrash: false), id: "ide:simunavail"))
-            }
-        }
-        let devices = h("Library/Developer/CoreSimulator/Devices")
-        if exists(devices) {
-            let st = size(devices)
-            if st.bytes > 1_000_000_000 {
-                add(FullItem(section: .ide, group: "Xcode", title: L("Simülatör cihazları (toplam)"), path: devices, bytes: st.bytes, lastUsed: st.newest,
-                             explain: L("Simülatörlerdeki uygulamalar ve verileri. Kullanmadığın simülatörleri Xcode › Window › Devices and Simulators'tan sil ya da `xcrun simctl erase all`."),
-                             safety: .suggest, removal: .none))
-            }
-        }
-        if runTools, let r = run("/usr/bin/xcrun", ["simctl", "runtime", "list", "-j"], timeout: 30), r.succeeded,
-           let obj = try? JSONSerialization.jsonObject(with: Data(r.stdout.utf8)) as? [String: Any] {
-            var byPlatform: [String: [(String, [Int], [String: Any])]] = [:]
-            for (_, v) in obj {
-                guard let d = v as? [String: Any], let ident = d["identifier"] as? String else { continue }
-                let plat = (d["platformIdentifier"] as? String ?? "").components(separatedBy: ".").last ?? "?"
-                let ver = FullRules.versionNumbers(d["version"] as? String ?? "")
-                byPlatform[plat, default: []].append((ident, ver, d))
-            }
-            for (plat, list) in byPlatform {
-                let sorted = list.sorted { FullRules.lessThan($1.1, $0.1) }
-                for (i, rt) in sorted.enumerated() {
-                    let bytes = (rt.2["sizeBytes"] as? NSNumber)?.int64Value ?? 0
-                    let ver = rt.2["version"] as? String ?? ""
-                    let deletable = (rt.2["deletable"] as? Bool) ?? true
-                    var last: Date?
-                    if let s = rt.2["lastUsedAt"] as? String { last = ISO8601DateFormatter().date(from: s) }
-                    let newest = i == 0
-                    add(FullItem(section: .ide, group: "Xcode", title: L("%@ %@ simülatör sürümü", plat.replacingOccurrences(of: "com.apple.platform.", with: ""), ver),
-                                 path: nil, bytes: bytes, lastUsed: last,
-                                 explain: newest ? L("Bu platformun en yeni simülatör sürümü.") : L("Eski simülatör sürümü; o iOS sürümünde test etmiyorsan kaldırabilirsin (Xcode'un kendi komutuyla)."),
-                                 safety: newest ? .suggest : .caution,
-                                 removal: (newest || !deletable) ? .none : .command(tool: "/usr/bin/xcrun", args: ["simctl", "runtime", "delete", rt.0], fallbackTrash: false),
-                                 id: "ide:rt:" + rt.0))
-                }
-            }
-        }
+        collectSimulatorArea()
 
         // Android
         let sdk = h("Library/Android/sdk")
@@ -611,9 +577,9 @@ final class FullScanner {
         rule(P, "Node", ".cache/node/corepack", title: L("Corepack önbelleği"), L("Corepack'in indirdiği paket yöneticisi sürümleri."), .safe)
         rule(P, "pip", "Library/Caches/pip", title: L("pip önbelleği"), L("İndirilmiş Python paketleri."), .safe)
         rule(P, "pip", ".cache/pip", title: L("pip önbelleği"), L("İndirilmiş Python paketleri."), .safe)
-        rule(P, "uv", ".cache/uv", title: L("uv önbelleği"), L("uv paket önbelleği; `uv cache clean` ile temizlenir."), .safe,
-             .command(tool: "uv", args: ["cache", "clean"], fallbackTrash: true))
-        rule(P, "uv", "Library/Caches/uv", title: L("uv önbelleği"), L("uv paket önbelleği."), .safe, .command(tool: "uv", args: ["cache", "clean"], fallbackTrash: true))
+        rule(P, "uv", ".cache/uv", title: L("uv önbelleği"), L("uv paket önbelleği; `uv cache prune` yalnızca kullanılmayan kayıtları siler (çalışan uvx araçlarının dosyaları kalır)."), .safe,
+             .command(tool: "uv", args: ["cache", "prune"], fallbackTrash: false))
+        rule(P, "uv", "Library/Caches/uv", title: L("uv önbelleği"), L("uv paket önbelleği; `uv cache prune` yalnızca kullanılmayan kayıtları siler."), .safe, .command(tool: "uv", args: ["cache", "prune"], fallbackTrash: false))
         rule(P, "Poetry", "Library/Caches/pypoetry/cache", title: L("Poetry önbelleği"), L("Poetry indirme önbelleği."), .safe)
         rule(P, "Poetry", "Library/Caches/pypoetry/artifacts", title: L("Poetry paketleri"), L("Poetry paket önbelleği."), .safe)
         rule(P, "Poetry", "Library/Caches/pypoetry/virtualenvs/*", title: L("Poetry ortamı {name}"),
@@ -881,6 +847,8 @@ final class FullScanner {
                 let last = accessDate(p + "/snapshots") ?? st.newest
                 let old = current.isEmpty ? (0, 0) : hfOldBytes(repo: p, keep: Array(current))
                 var note = snaps.count > 1 ? L("%@ revizyon", snaps.count) : ""
+                let idle = idleNote(last, days: AICacheRules.modelIdleDays)
+                if !idle.isEmpty { note += (note.isEmpty ? "" : " · ") + idle }
                 if !oldRevs.isEmpty && !current.isEmpty { note += (note.isEmpty ? "" : " · ") + L("%@ eski revizyon", oldRevs.count) }
                 add(FullItem(section: A, group: "Hugging Face", title: "\(kind): \(name)", path: p, bytes: st.bytes, lastUsed: last,
                              explain: L("Hugging Face'ten indirilmiş %@. Silinirse bir dahaki kullanımda yeniden indirilir.", kind),
@@ -917,8 +885,8 @@ final class FullScanner {
                 let mtime = (try? fm.attributesOfItem(atPath: p))?[.modificationDate] as? Date
                 add(FullItem(section: A, group: "Ollama", title: name, path: nil, bytes: b, lastUsed: mtime,
                              explain: L("Ollama modeli. `ollama rm %@` ile silinir; ortak katmanlar başka modellerce kullanılıyorsa daha az yer açılır.", name),
-                             safety: .caution, removal: ollama != nil ? .command(tool: ollama!, args: ["rm", name], fallbackTrash: false) : .none,
-                             note: ollama == nil ? L("ollama komutu bulunamadı") : "", id: "ai:ollama:" + name))
+                             safety: .suggest, removal: ollama != nil ? .command(tool: ollama!, args: ["rm", name], fallbackTrash: false) : .none,
+                             note: [ollama == nil ? L("ollama komutu bulunamadı") : "", idleNote(mtime, days: AICacheRules.modelIdleDays)].filter { !$0.isEmpty }.joined(separator: " · "), id: "ai:ollama:" + name))
             }
             cover(om, size(om).bytes)
         }
@@ -997,31 +965,7 @@ final class FullScanner {
 
     private func collectContainersVMs() {
         let A = FullSection.ai
-        if let r = run("docker", ["system", "df", "--format", "{{.Type}}\t{{.Reclaimable}}"], timeout: 30), r.succeeded {
-            let rec = CleanerRules.dockerReclaimable(r.stdout)
-            let defs: [(String, String, String, FullSafety, [String])] = [
-                ("Build Cache", L("Docker derleme önbelleği"), L("İmaj derlerken biriken katmanlar; bir sonraki derleme biraz yavaşlar."), .safe, ["builder", "prune", "-af"]),
-                ("Images", L("Docker: kullanılmayan imajlar"), L("Hiçbir kapsayıcının kullanmadığı imajlar; gerekirse yeniden çekilir."), .caution, ["image", "prune", "-af"]),
-                ("Containers", L("Docker: durmuş kapsayıcılar"), L("Çalışmayan kapsayıcılar ve içlerindeki değişiklikler silinir."), .caution, ["container", "prune", "-f"]),
-                ("Local Volumes", L("Docker: kullanılmayan birimler"), L("Kapsayıcıya bağlı olmayan birimler — veritabanı verisi olabilir! Emin değilsen silme."), .suggest, ["volume", "prune", "-f"]),
-            ]
-            for d in defs {
-                let b = rec[d.0] ?? 0
-                guard b > 0 else { continue }
-                add(FullItem(section: A, group: "Docker", title: d.1, path: nil, bytes: b, explain: d.2, safety: d.3,
-                             removal: .command(tool: "docker", args: d.4, fallbackTrash: false), id: "ai:docker:" + d.0))
-            }
-        } else if tool("docker") != nil && runTools {
-            notes.append(L("Docker kurulu ama çalışmıyor: imaj/önbellek boyutları okunamadı (Docker'ı açıp yeniden tara)."))
-        }
-        for rel in ["Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw", "Library/Containers/com.docker.docker/Data/vms/0/data/Docker.qcow2"] {
-            let p = h(rel)
-            guard exists(p) else { continue }
-            let b = DiskUsage.measure(p).bytes
-            add(FullItem(section: A, group: "Docker", title: L("Docker sanal diski"), path: p, bytes: b,
-                         explain: L("Docker Desktop'ın tüm imaj/kapsayıcı/birimlerini tutan disk dosyası (gerçekte kapladığı alan). Küçültmek için yukarıdaki temizlikleri yap; tamamen sıfırlamak: Docker Desktop › Troubleshoot › Clean / Purge data."),
-                         safety: .suggest, removal: .none))
-        }
+        collectDockerArea()
         rule(A, "Colima", ".colima", title: L("Colima sanal makineleri"), L("Colima VM diskleri. Kullanmıyorsan `colima delete` ile sil."), .suggest, .none)
         rule(A, "Lima", ".lima", title: L("Lima sanal makineleri"), L("Lima VM diskleri. Kullanmıyorsan `limactl delete <ad>` ile sil."), .suggest, .none)
         for p in glob("Library/Group Containers/*dev.orbstack*") {
@@ -1098,6 +1042,24 @@ final class FullScanner {
         return bundleish
     }
 
+    /// Uygulama açık mı? Paket kimliği tam eşleşme ya da klasör adı paket kimliğinin bir parçası
+    /// ("Google" → com.google.Chrome, "Codex" → com.openai.codex).
+    func isAppRunning(_ key: String) -> Bool {
+        if runningBundleIDs.contains(key) { return true }
+        let k = key.lowercased()
+        let base = k.hasSuffix(".shipit") ? String(k.dropLast(7)) : k
+        return runningBundleIDs.contains { bid in
+            let b = bid.lowercased()
+            if b == base || b.hasPrefix(base + ".") || base.hasPrefix(b + ".") { return true }
+            return !k.contains(".") && b.split(separator: ".").contains(Substring(k))
+        }
+    }
+
+    func idleNote(_ d: Date?, days: Int) -> String {
+        guard let d = d, !CleanerRules.isRecent(d, days: days, now: now) else { return "" }
+        return L("%@ gündür kullanılmadı", Int(now.timeIntervalSince(d) / 86400))
+    }
+
     private func appCacheItem(_ p: String, bundle: String, group: String, minBytes: Int64 = 5_000_000) {
         if isInsideCovered(p) || isSymlink(p) { return }
         // İçinde zaten raporlanmış bir şey varsa (ör. Library/Caches/JetBrains) bütünü tekrar sayma.
@@ -1105,12 +1067,18 @@ final class FullScanner {
         let st = size(p)
         guard st.bytes >= minBytes else { return }
         let o = owner(bundle)
-        let apple = bundle.hasPrefix("com.apple.")
-        let running = runningBundleIDs.contains(bundle)
+        if FullRules.isSystemDaemonCache(bundle) {
+            // macOS hizmetleri (CloudKit, GeoServices, mediaanalysisd …) önbelleklerini sürekli açık tutar ve kendileri yönetir;
+            // disk dolunca sistem bunları kendisi boşaltır. Silmek kalıcı yer açmaz, hizmet hemen yeniden yazar.
+            add(FullItem(section: .apps, group: L("macOS hizmetleri"), title: o, path: p, bytes: st.bytes, lastUsed: st.newest,
+                         explain: L("macOS hizmetinin önbelleği (%@). Sistem kendisi yönetir ve disk dolunca kendisi boşaltır; hizmet çalışırken dosyaları açık tutar ve silinirse hemen yeniden oluşturur. Buradan silinmez.", bundle),
+                         safety: .suggest, removal: .none))
+            return
+        }
+        let running = isAppRunning(bundle)
         add(FullItem(section: .apps, group: group, title: o, path: p, bytes: st.bytes, lastUsed: st.newest,
-                     explain: apple ? L("macOS bileşeni önbelleği (%@). Genellikle yeniden oluşur ama sistem bileşeni olduğu için dikkat.", bundle)
-                                    : L("%@ önbelleği. Uygulama gerektiğinde yeniden oluşturur.", o),
-                     safety: (apple || running) ? .caution : .safe, removal: .trash, note: running ? L("uygulama açık") : ""))
+                     explain: L("%@ önbelleği. Uygulama gerektiğinde yeniden oluşturur.", o),
+                     safety: running ? .caution : .safe, removal: .trash, note: running ? L("uygulama açık: açık dosyaları bırakılır, gerisi silinir") : ""))
     }
 
     private func collectApps() {
@@ -1126,11 +1094,11 @@ final class FullScanner {
             let app = rel.components(separatedBy: "/").first ?? rel
             if app == "MobileSync" || app == "AddressBook" || app == "CallHistoryDB" { continue }
             if isInsideCovered(p) { continue }
-            let running = runningBundleIDs.contains { $0.lowercased().hasSuffix("." + app.lowercased()) }
+            let running = isAppRunning(app)
             add(FullItem(section: .apps, group: app, title: rel.components(separatedBy: "/").dropFirst().joined(separator: " › "), path: p, bytes: st.bytes,
                          lastUsed: st.newest > 0 ? Date(timeIntervalSince1970: TimeInterval(st.newest)) : nil,
                          explain: L("%@ uygulamasının tarayıcı önbelleği; yeniden oluşturulur.", app), safety: running ? .caution : .safe, removal: .trash,
-                         note: running ? L("uygulama açık") : ""))
+                         note: running ? L("uygulama açık: açık dosyaları bırakılır, gerisi silinir") : ""))
         }
         // ~/Library/Caches/*
         let caches = h("Library/Caches")

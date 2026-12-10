@@ -166,7 +166,7 @@ final class CleanerExecutor {
         // Docker: gerçekten açılan alanı `docker system df` ile önce/sonra ölç (varsayılan değil).
         let dockerType = exe.hasSuffix("/docker") ? CleanerRules.dockerDFType(args) : nil
         let dockerBefore = dockerType.flatMap { dockerReclaimable($0, exe: exe) }
-        let res = Shell.run(exe, args, timeout: 900, environment: tools.environment)
+        let res = Shell.run(exe, args, timeout: 900, environment: tools.environment, currentDirectory: tools.home)
         guard res.succeeded else {
             let msg = (res.stderr.isEmpty ? res.stdout : res.stderr).trimmingCharacters(in: .whitespacesAndNewlines)
             return .failed(res.timedOut ? L("zaman aşımı") : String(msg.suffix(200)))

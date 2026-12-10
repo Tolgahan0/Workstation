@@ -40,6 +40,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     let fullScan = FullScanModel()
     var fullScanWindow: NSWindow?
     var fullScanCancel: CancelToken?
+    /// Docker'ı önizleme için Workstation açtıysa: kendiliğinden kapatma zamanlayıcısı.
+    var dockerAutoStop: DispatchWorkItem?
     /// Pano köprüsü (bkz. AppDelegate+Clipboard).
     let clipboardBridge = ClipboardBridge()
     /// Yeni sürüm varken simgenin tamamı kırmızı (şablon değil); güncellenince normale döner.

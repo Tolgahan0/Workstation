@@ -18,12 +18,24 @@ final class FullScanModel: ObservableObject {
     @Published var fda: FDAStatus = .unknown
     /// İzin istendi ama yeniden açılışta hâlâ yok: tek seferlik düzeltme talimatı.
     @Published var fdaHint: String?
+    /// Güvenli temizlik alanları: onay bekleyen alan, açık listeler, Docker başlatma durumu.
+    @Published var areaConfirm: SafeArea?
+    @Published var expandedAreas: Set<SafeArea> = []
+    @Published var dockerStarting = false
+    @Published var dockerStartedByUs = false
+    @Published var stopDockerAfter = true
+    @Published var dockerNote: String?
+    /// Son temizliğin gerçek sonucu (Çöp'e taşınan, araçla silinen, disk boş alanı değişimi).
+    @Published var freedSummary: String?
 
     var onScan: () -> Void = {}
     var onCancel: () -> Void = {}
     var onClean: () -> Void = {}
     var onSave: () -> Void = {}
     var onGrantFDA: () -> Void = {}
+    var onCleanArea: (SafeArea) -> Void = { _ in }
+    var onDockerStart: () -> Void = {}
+    var onDockerStop: () -> Void = {}
 
     var busy: Bool { scanning || cleaning }
 
@@ -36,6 +48,14 @@ final class FullScanModel: ObservableObject {
     func setAll(_ s: FullSection?, safety: FullSafety?, _ on: Bool) {
         guard var r = report else { return }
         for i in r.items.indices where r.items[i].removable && (s == nil || r.items[i].section == s) && (safety == nil || r.items[i].safety == safety) {
+            r.items[i].selected = on
+        }
+        report = r
+    }
+
+    func setArea(_ a: SafeArea, safeOnly: Bool, _ on: Bool) {
+        guard var r = report else { return }
+        for i in r.items.indices where r.items[i].removable && r.items[i].area == a && (!safeOnly || r.items[i].safety == .safe) {
             r.items[i].selected = on
         }
         report = r
@@ -58,7 +78,8 @@ struct FullScanWindowView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 12) {
                         FullScanSummary(model: model, report: r)
-                        if !model.results.isEmpty { FullScanResults(results: model.results) }
+                        if !model.results.isEmpty { FullScanResults(results: model.results, summary: model.freedSummary) }
+                        ForEach(SafeArea.allCases, id: \.self) { a in SafeAreaCard(model: model, report: r, area: a) }
                         FullScanTopGains(model: model, report: r)
                         ForEach(FullSection.allCases, id: \.self) { s in
                             if !r.items(in: s).isEmpty { FullScanSectionView(model: model, report: r, section: s) }
@@ -299,11 +320,13 @@ private struct FullItemRow: View {
 
 private struct FullScanResults: View {
     let results: [FullItemResult]
+    var summary: String? = nil
     var body: some View {
         let freed = results.filter { $0.status == .trashed || $0.status == .command }.reduce(Int64(0)) { $0 + $1.bytes }
         return VStack(alignment: .leading, spacing: 4) {
-            Label(L("Sonuç: %@ açıldı/Çöp'e taşındı", CleanerRules.formatBytes(freed)), systemImage: "checkmark.seal.fill")
-                .font(.system(size: 13, weight: .semibold)).foregroundColor(.green)
+            Label(L("Sonuç: %@ açıldı/Çöp'e taşındı", CleanerRules.formatBytes(freed)), systemImage: freed > 0 ? "checkmark.seal.fill" : "exclamationmark.triangle")
+                .font(.system(size: 13, weight: .semibold)).foregroundColor(freed > 0 ? .green : .orange)
+            if let s = summary { Text(s).font(.system(size: 10)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true) }
             ForEach(results) { r in
                 HStack(spacing: 6) {
                     Image(systemName: icon(r.status)).foregroundColor(color(r.status)).frame(width: 14)
@@ -404,5 +427,117 @@ struct FDADeniedBox: View {
                 .padding(8).background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.04)))
             }
         }
+    }
+}
+
+// MARK: - Güvenli temizlik kartları
+
+struct SafeAreaCard: View {
+    @ObservedObject var model: FullScanModel
+    let report: FullScanReport
+    let area: SafeArea
+
+    var body: some View {
+        let list = report.items(area: area)
+        let t = report.areaTotals(area)
+        let open = model.expandedAreas.contains(area)
+        let shown = open ? list : Array(list.prefix(6))
+        let selCount = list.filter { $0.removable && $0.selected }.count
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: area.icon).font(.system(size: 15, weight: .semibold)).foregroundColor(.accentColor).frame(width: 20)
+                Text(area.title).font(.system(size: 13, weight: .bold))
+                Spacer()
+                Text(CleanerRules.formatBytes(t.safe)).font(.system(size: 13, weight: .bold).monospacedDigit()).foregroundColor(.green)
+                Text(L("güvenli")).font(.system(size: 10)).foregroundColor(.secondary)
+            }
+            Text(area.explain).font(.system(size: 10)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) {
+                AreaChip(label: L("güvenli"), bytes: t.safe, color: .green)
+                AreaChip(label: L("dikkat"), bytes: t.caution, color: .orange)
+                AreaChip(label: L("sadece öneri"), bytes: t.suggest, color: .gray)
+                Spacer()
+                Text(L("Seçili: %@", CleanerRules.formatBytes(t.selected))).font(.system(size: 10, weight: .semibold)).foregroundColor(.accentColor)
+            }
+            if area == .docker { DockerStatusRow(model: model, status: report.docker) }
+            if list.isEmpty {
+                Text(area == .docker && report.docker?.running != true ? L("Docker kapalıyken imaj ve önbellek boyutları okunamaz.") : L("Temizlenecek bir şey bulunamadı."))
+                    .font(.system(size: 10)).foregroundColor(.secondary)
+            } else {
+                ForEach(shown) { it in FullItemRow(model: model, item: it, home: report.home) }
+                if list.count > 6 {
+                    Button(open ? L("Daha az göster") : L("Tümünü göster (%@)", list.count)) {
+                        if open { model.expandedAreas.remove(area) } else { model.expandedAreas.insert(area) }
+                    }.buttonStyle(.borderless).font(.system(size: 10))
+                }
+            }
+            if area == .docker, report.docker?.diskImage != nil { Text(DockerRules.shrinkNote).font(.system(size: 9)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true) }
+            HStack(spacing: 8) {
+                if model.areaConfirm == area {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundColor(.orange)
+                    let risky = list.filter { $0.removable && $0.selected && $0.safety != .safe }.count
+                    Text(L("%@ öğe, toplam %@ temizlensin mi?", selCount, CleanerRules.formatBytes(t.selected)) + (risky > 0 ? L(" (%@ tanesi güvenli değil)", risky) : ""))
+                        .font(.system(size: 11, weight: .semibold))
+                    Spacer()
+                    Button(L("Vazgeç")) { model.areaConfirm = nil }
+                    Button(L("Evet, temizle")) { model.areaConfirm = nil; model.onCleanArea(area) }
+                } else {
+                    Button(L("Güvenlileri seç")) { model.setArea(area, safeOnly: true, true) }.disabled(model.busy)
+                    Button(L("Tümünü bırak")) { model.setArea(area, safeOnly: false, false) }.disabled(model.busy)
+                    Spacer()
+                    Button(action: { model.areaConfirm = area }) { Label(L("Bu alanı temizle"), systemImage: "sparkles") }
+                        .disabled(selCount == 0 || model.busy)
+                }
+            }
+            .controlSize(.small)
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.accentColor.opacity(0.06)))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.accentColor.opacity(0.25), lineWidth: 1))
+    }
+}
+
+private struct AreaChip: View {
+    let label: String
+    let bytes: Int64
+    let color: Color
+    var body: some View {
+        HStack(spacing: 4) {
+            Circle().fill(color).frame(width: 6, height: 6)
+            Text(label).font(.system(size: 10)).foregroundColor(.secondary)
+            Text(CleanerRules.formatBytes(bytes)).font(.system(size: 10, weight: .semibold).monospacedDigit())
+        }
+    }
+}
+
+private struct DockerStatusRow: View {
+    @ObservedObject var model: FullScanModel
+    let status: DockerStatus?
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Circle().fill(status?.running == true ? Color.green : Color.orange).frame(width: 7, height: 7)
+                Text(line).font(.system(size: 11, weight: .medium))
+                Spacer()
+                if model.dockerStarting {
+                    ProgressView().controlSize(.small)
+                    Text(L("Docker açılıyor…")).font(.system(size: 10)).foregroundColor(.secondary)
+                } else if let s = status, s.installed, !s.running {
+                    Toggle(L("Bitince kapat"), isOn: $model.stopDockerAfter).toggleStyle(.checkbox).font(.system(size: 10))
+                    Button(L("Docker'ı başlat ve tara"), action: model.onDockerStart).controlSize(.small).disabled(model.busy)
+                } else if model.dockerStartedByUs {
+                    Button(L("Docker'ı şimdi kapat"), action: model.onDockerStop).controlSize(.small).disabled(model.busy)
+                }
+            }
+            if let n = model.dockerNote { Text(n).font(.system(size: 10)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true) }
+        }
+        .padding(8).background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.04)))
+    }
+
+    var line: String {
+        guard let s = status, s.installed else { return L("Docker kurulu değil") }
+        var t = s.engine.name + " · " + (s.running ? L("çalışıyor") : L("çalışmıyor"))
+        if s.diskBytes > 0 { t += " · " + L("sanal disk %@", CleanerRules.formatBytes(s.diskBytes)) }
+        return t
     }
 }

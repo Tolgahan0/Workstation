@@ -188,15 +188,31 @@ extension FullScanner {
 
     // MARK: Codex çalışma zamanları
 
+    /// Codex çalışma zamanları: güncel olan (codex-primary-runtime ya da en yeni) kalır, "dikkat" — seçili gelmez;
+    /// yanındaki eski sürüm klasörleri "güvenli".
     private func collectCodexRuntimes() {
         let root = h(".cache/codex-runtimes")
         guard isDir(root), !isInsideCovered(root) else { return }
-        let st = size(root)
-        guard st.bytes >= 1_000_000 else { return }
+        let subs = list(root).filter { isDir(root + "/" + $0) && !isSymlink(root + "/" + $0) }
+        guard !subs.isEmpty else { return }
+        let current = subs.contains("codex-primary-runtime") ? "codex-primary-runtime"
+            : subs.max { (size(root + "/" + $0).newest ?? .distantPast) < (size(root + "/" + $1).newest ?? .distantPast) }!
         let running = codexRunning()
-        add(FullItem(section: .ai, group: "Codex", title: L("Codex çalışma zamanları"), path: root, bytes: st.bytes, lastUsed: st.newest,
-                     explain: L("Codex'in indirdiği çalışma zamanı ve bağımlılıkları; gerekirse Codex yeniden indirir."),
-                     safety: running ? .caution : .safe, removal: .trash, note: running ? L("Codex şu an açık") : "", id: "ai:codexruntimes"))
+        for n in subs {
+            let p = root + "/" + n
+            let st = size(p)
+            guard st.bytes >= 1_000_000 else { continue }
+            if n == current {
+                add(FullItem(section: .ai, group: "Codex", title: L("Codex çalışma zamanı (güncel)"), path: p, bytes: st.bytes, lastUsed: st.newest,
+                             explain: L("Codex'in kullandığı güncel çalışma zamanı ve bağımlılıkları; silinirse Codex bir sonraki açılışta yeniden indirir."),
+                             safety: .caution, removal: .trash, note: running ? L("Codex şu an açık") : L("güncel sürüm — tutulması önerilir"), id: "ai:codexruntimes"))
+            } else {
+                add(FullItem(section: .ai, group: "Codex", title: L("Codex eski çalışma zamanı: %@", n), path: p, bytes: st.bytes, lastUsed: st.newest,
+                             explain: L("Codex'in artık kullanmadığı önceki çalışma zamanı; güncel olan (%@) kalır.", current),
+                             safety: .safe, removal: .trash, id: "ai:codexruntime:" + n))
+            }
+        }
+        cover(root, size(root).bytes)
     }
 
     // MARK: Bulut depolama

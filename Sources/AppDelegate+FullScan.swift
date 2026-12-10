@@ -11,6 +11,9 @@ extension AppDelegate {
         m.onClean = { [weak self] in self?.cleanFullScanSelection() }
         m.onSave = { [weak self] in self?.saveFullScanReport() }
         m.onGrantFDA = { [weak self] in self?.requestFullDiskAccess() }
+        m.onCleanArea = { [weak self] a in self?.cleanFullScanSelection(area: a) }
+        m.onDockerStart = { [weak self] in self?.startDockerAndPreview() }
+        m.onDockerStop = { [weak self] in self?.stopDockerIfWeStartedIt(reason: L("elle")) }
         panelModel.cleaner.onOpenFullScan = { [weak self] in self?.openFullScanWindow(start: false) }
         // Son rapor diskten geri yüklenir (yeniden açılışta sonuçlar kaybolmaz).
         if m.report == nil, let r = FullScanStore.loadReport() { m.report = r }
@@ -140,12 +143,13 @@ extension AppDelegate {
         }
     }
 
-    func cleanFullScanSelection() {
+    func cleanFullScanSelection(area: SafeArea? = nil) {
         let m = fullScan
         guard !m.busy, let r = m.report else { return }
-        let sel = r.selectedItems
+        let sel = area.map { a in r.selectedItems.filter { $0.area == a } } ?? r.selectedItems
         guard !sel.isEmpty else { return }
-        Log.info("Tam temizlik onaylandı: \(sel.count) öğe, \(CleanerRules.formatBytes(r.selectedBytes))")
+        Log.info("Tam temizlik onaylandı\(area.map { " (\($0.rawValue))" } ?? ""): \(sel.count) öğe, \(CleanerRules.formatBytes(FullRules.selectedBytes(sel)))")
+        let freeBefore = FullScanner.diskInfo(r.home).available
         let token = CancelToken()
         fullScanCancel = token
         m.cleaning = true
@@ -161,7 +165,15 @@ extension AppDelegate {
             let ex = FullScanExecutor(cancel: token)
             ex.progress = { stage, f in DispatchQueue.main.async { m.stage = stage; m.fraction = f } }
             let results = ex.run(sel)
+            let freeAfter = FullScanner.diskInfo(r.home).available
+            let trashed = results.filter { $0.status == .trashed }.reduce(Int64(0)) { $0 + $1.bytes }
+            let deleted = results.filter { $0.status == .command }.reduce(Int64(0)) { $0 + $1.bytes }
+            var summary = L("Çöp'e taşındı: %@ (Çöp boşaltılınca yer açar) · araçlarla silindi: %@", CleanerRules.formatBytes(trashed), CleanerRules.formatBytes(deleted))
+            if let a = freeBefore, let b = freeAfter { summary += " · " + L("disk boş alanı şimdi %@ değişti", (b >= a ? "+" : "−") + CleanerRules.formatBytes(abs(b - a))) }
+            if sel.contains(where: { $0.area == .docker }) { summary += " · " + DockerRules.shrinkNote }
+            Log.info("Tam temizlik gerçek sonuç: " + summary)
             DispatchQueue.main.async {
+                m.freedSummary = summary
                 m.cleaning = false
                 m.results = results
                 // Temizlenen öğeleri listeden çıkar.
@@ -174,6 +186,114 @@ extension AppDelegate {
                 m.note = L("%@ temizlendi · %@ atlandı · %@ hata", CleanerRules.formatBytes(freed),
                            results.filter { $0.status == .skipped }.count, results.filter { $0.status == .failed }.count)
                 self?.refreshCleanerDisk()
+                if area == .docker || sel.contains(where: { $0.area == .docker }) {
+                    if m.dockerStartedByUs && m.stopDockerAfter { self?.stopDockerIfWeStartedIt(reason: L("temizlik bitti")) }
+                    else { self?.refreshDockerArea() }
+                }
+            }
+        }
+    }
+
+    // MARK: Docker'ı başlat ve tara
+
+    private func dockerExe() -> String? { ToolLocator(home: FileManager.default.homeDirectoryForCurrentUser.path).find("docker") }
+
+    private func dockerReady(_ exe: String) -> Bool {
+        let tools = ToolLocator(home: FileManager.default.homeDirectoryForCurrentUser.path)
+        return Shell.run(exe, ["info", "--format", "{{.ServerVersion}}"], timeout: 15, environment: tools.environment).succeeded
+    }
+
+    /// Docker kapalıysa açar, hazır olana kadar bekler, Docker alanının önizlemesini yeniler.
+    /// Daha önce kapalıysa ve "Bitince kapat" açıksa: Docker temizliğinden sonra ya da 15 dakika içinde yeniden kapatır.
+    func startDockerAndPreview() {
+        let m = fullScan
+        guard !m.dockerStarting, let st = m.report?.docker, st.installed else { return }
+        m.dockerStarting = true
+        m.dockerNote = nil
+        let engine = st.engine
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self = self else { return }
+            let tools = ToolLocator(home: FileManager.default.homeDirectoryForCurrentUser.path)
+            guard let exe = self.dockerExe() else {
+                DispatchQueue.main.async { m.dockerStarting = false; m.dockerNote = L("docker komutu bulunamadı.") }
+                return
+            }
+            let wasRunning = self.dockerReady(exe)
+            if !wasRunning, let sc = DockerRules.startCommand(engine) {
+                Log.info("Docker başlatılıyor (\(engine.name)) — önizleme için")
+                let path = sc.0.hasPrefix("/") ? sc.0 : (tools.find(sc.0) ?? sc.0)
+                _ = Shell.run(path, sc.1, timeout: 300, environment: tools.environment, currentDirectory: tools.home)
+            }
+            var ready = wasRunning
+            let deadline = Date().addingTimeInterval(240)
+            while !ready && Date() < deadline { Thread.sleep(forTimeInterval: 3); ready = self.dockerReady(exe) }
+            DispatchQueue.main.async {
+                m.dockerStarting = false
+                guard ready else {
+                    m.dockerNote = L("Docker 4 dakikada hazır olmadı; Docker'ı kendin açıp yeniden dene.")
+                    Log.warn("Docker hazır olmadı")
+                    if !wasRunning { m.dockerStartedByUs = true; self.stopDockerIfWeStartedIt(reason: L("hazır olmadı")) }
+                    return
+                }
+                if !wasRunning {
+                    m.dockerStartedByUs = true
+                    m.dockerNote = L("Docker'ı Workstation açtı (restart politikası olan kapsayıcılar da başladı).") + (m.stopDockerAfter ? " " + L("Docker temizliğinden sonra ya da 15 dakika içinde yeniden kapatılacak.") : "")
+                    self.scheduleDockerAutoStop()
+                }
+                self.refreshDockerArea()
+            }
+        }
+    }
+
+    /// Docker alanını yeniden ölç ve rapordaki Docker öğelerini değiştir (diğer seçimler korunur).
+    func refreshDockerArea() {
+        let m = fullScan
+        DispatchQueue.global(qos: .userInitiated).async {
+            let s = FullScanner()
+            FullScanPlatform.configure(s)
+            let area = s.dockerAreaOnly()
+            Log.info("Docker önizlemesi: \(area.items.count) öğe, güvenli \(CleanerRules.formatBytes(area.items.filter { $0.removable && $0.safety == .safe }.reduce(0) { $0 + $1.bytes }))")
+            DispatchQueue.main.async {
+                guard var r = m.report else { return }
+                r.items.removeAll { $0.area == .docker }
+                r.items.append(contentsOf: area.items)
+                r.docker = area.status
+                m.report = r
+                FullScanStore.saveReport(r)
+            }
+        }
+    }
+
+    private func scheduleDockerAutoStop() {
+        dockerAutoStop?.cancel()
+        guard fullScan.stopDockerAfter else { return }
+        let w = DispatchWorkItem { [weak self] in
+            guard let self = self, !self.fullScan.busy else { self?.scheduleDockerAutoStop(); return }
+            self.stopDockerIfWeStartedIt(reason: L("15 dakika doldu"))
+        }
+        dockerAutoStop = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15 * 60, execute: w)
+    }
+
+    /// Yalnızca Workstation'ın açtığı Docker'ı kapatır (kullanıcının açtığına dokunmaz).
+    func stopDockerIfWeStartedIt(reason: String) {
+        let m = fullScan
+        guard m.dockerStartedByUs, let engine = m.report?.docker?.engine, let sc = DockerRules.stopCommand(engine) else { return }
+        let cmd = sc.0, args = sc.1
+        dockerAutoStop?.cancel()
+        m.dockerStartedByUs = false
+        Log.info("Docker kapatılıyor (\(reason)) — Workstation açmıştı")
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let tools = ToolLocator(home: FileManager.default.homeDirectoryForCurrentUser.path)
+            let path = cmd.hasPrefix("/") ? cmd : (tools.find(cmd) ?? cmd)
+            _ = Shell.run(path, args, timeout: 120, environment: tools.environment, currentDirectory: tools.home)
+            if let exe = self?.dockerExe() {
+                let deadline = Date().addingTimeInterval(90)
+                while Date() < deadline, self?.dockerReady(exe) == true { Thread.sleep(forTimeInterval: 3) }
+            }
+            DispatchQueue.main.async {
+                m.dockerNote = L("Docker yeniden kapatıldı (%@).", reason)
+                if var r = m.report, var d = r.docker { d.running = false; d.diskBytes = d.diskImage.map { DockerRules.allocatedBytes($0) } ?? d.diskBytes; r.docker = d; m.report = r }
             }
         }
     }

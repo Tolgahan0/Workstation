@@ -15,6 +15,8 @@ final class FullScanExecutor {
     /// Ev klasörü dışında Çöp'e taşınabilecek kökler (Metro önbelleği gibi geçici klasör).
     var externalRoots: [String] = [PathGuard.normalize(NSTemporaryDirectory())]
     var runTools = true
+    /// Araç komutlarının çalışma klasörü (yazılabilir olmalı).
+    var workDirectory: String
 
     init(home: String = FileManager.default.homeDirectoryForCurrentUser.path, neverTouch: [String] = CleanerSettings.load().neverTouch,
          cancel: CancelToken = CancelToken()) {
@@ -23,6 +25,7 @@ final class FullScanExecutor {
         self.cancel = cancel
         self.neverTouch = neverTouch
         self.tools = ToolLocator(home: h)
+        self.workDirectory = h
         self.snapshotProvider = { SystemSnapshot.capture(home: h) }
         self.trashHandler = { url in
             #if os(macOS)
@@ -56,6 +59,42 @@ final class FullScanExecutor {
         return out
     }
 
+    /// Yalnızca yol denetimi (var mı, bağlantı mı, korunan yol mu); açık dosya denetimi yok.
+    func pathCheck(_ path: String) -> String? {
+        var st = stat()
+        guard lstat(path, &st) == 0 else { return L("artık yok") }
+        if (st.st_mode & S_IFMT) == S_IFLNK { return L("sembolik bağlantı") }
+        let real = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+        for p in Set([PathGuard.normalize(path), PathGuard.normalize(real)]) {
+            if PathGuard.isPath(p, under: home) {
+                if let r = PathGuard.check(p, home: home, neverTouch: neverTouch) { return r.text }
+            } else if !externalRoots.contains(where: { PathGuard.isPath(p, under: $0) && p != $0 }) {
+                return SkipReason.protectedPath.text
+            }
+        }
+        return nil
+    }
+
+    /// Açık dosyası olmayan alt ağaçları Çöp'e taşır; açık dosyaları (ve onları içeren klasörleri) yerinde bırakır.
+    /// Böylece çalışan bir uygulamanın ya da macOS hizmetinin tek bir açık dosyası tüm önbelleği atlatmaz.
+    func trashFreeParts(_ path: String, snap: SystemSnapshot, depth: Int = 0) -> (moved: Int64, keptOpen: Int, failed: [String]) {
+        if snap.openFiles.hasOpenFile(under: path) == nil && snap.openFiles.hasProcessCwd(under: path) == nil {
+            let b = DiskUsage.measure(path, cancel: cancel).bytes
+            do { try trashHandler(URL(fileURLWithPath: path)); return (b, 0, []) } catch { return (0, 0, [error.localizedDescription]) }
+        }
+        var st = stat()
+        guard lstat(path, &st) == 0 else { return (0, 0, []) }
+        guard (st.st_mode & S_IFMT) == S_IFDIR, depth < 16 else { return (0, 1, []) }
+        var moved: Int64 = 0, kept = 0
+        var failed: [String] = []
+        for n in ((try? FileManager.default.contentsOfDirectory(atPath: path)) ?? []).sorted() {
+            if cancel.isCancelled { break }
+            let r = trashFreeParts(path + "/" + n, snap: snap, depth: depth + 1)
+            moved += r.moved; kept += r.keptOpen; failed += r.failed
+        }
+        return (moved, kept, failed)
+    }
+
     /// nil = silinebilir; aksi halde atlama nedeni.
     func recheck(_ path: String, snap: SystemSnapshot) -> String? {
         var st = stat()
@@ -77,20 +116,23 @@ final class FullScanExecutor {
 
     private func trash(_ it: FullItem, snap: SystemSnapshot) -> FullItemResult {
         var moved: Int64 = 0
+        var kept = 0
         var skipped: [String] = []
         var failed: [String] = []
-        let ps = it.allPaths
-        for p in ps {
+        for p in it.allPaths {
             if cancel.isCancelled { break }
-            if let why = recheck(p, snap: snap) { skipped.append(why); continue }
-            let b = ps.count == 1 ? it.bytes : DiskUsage.measure(p, cancel: cancel).bytes
-            do { try trashHandler(URL(fileURLWithPath: p)); moved += b } catch { failed.append(error.localizedDescription) }
+            if let why = pathCheck(p) { skipped.append(why); continue }
+            guard snap.openFiles.reliable else { skipped.append(SkipReason.unverified.text); continue }
+            let r = trashFreeParts(p, snap: snap)
+            moved += r.moved; kept += r.keptOpen; failed += r.failed
         }
-        if moved > 0 {
-            let msg = skipped.isEmpty && failed.isEmpty ? "" : L("%@ yol atlandı/hata", skipped.count + failed.count)
-            return .init(id: it.id, title: it.title, status: .trashed, bytes: moved, message: msg)
-        }
+        var parts: [String] = []
+        if kept > 0 { parts.append(L("%@ açık dosya bırakıldı (kullanımda)", kept)) }
+        if !skipped.isEmpty || !failed.isEmpty { parts.append(L("%@ yol atlandı/hata", skipped.count + failed.count)) }
+        let msg = parts.joined(separator: " · ")
+        if moved > 0 { return .init(id: it.id, title: it.title, status: .trashed, bytes: moved, message: msg) }
         if let f = failed.first { return .init(id: it.id, title: it.title, status: .failed, bytes: 0, message: f) }
+        if kept > 0 { return .init(id: it.id, title: it.title, status: .skipped, bytes: 0, message: L("tüm dosyalar kullanımda (%@ açık dosya); uygulamayı kapatıp yeniden dene", kept)) }
         return .init(id: it.id, title: it.title, status: .skipped, bytes: 0, message: skipped.first ?? L("yol yok"))
     }
 
@@ -108,17 +150,25 @@ final class FullScanExecutor {
                 if fallback, it.path != nil { return trash(it, snap: snap) }
                 return .init(id: it.id, title: it.title, status: .failed, bytes: 0, message: L("araç bulunamadı: %@", tool))
             }
-            if let p = it.path, let why = recheck(p, snap: snap), why != L("artık yok"), why != SkipReason.protectedPath.text {
+            // Aracın kendi temizlik komutu (pnpm store prune, uv cache prune, docker …) kullanımdaki dosyalara kendisi dokunmaz:
+            // burada açık dosya denetimi yapılmaz, yalnızca yol denetimi.
+            if let p = it.path, let why = pathCheck(p), why != L("artık yok"), why != SkipReason.protectedPath.text {
                 return .init(id: it.id, title: it.title, status: .skipped, bytes: 0, message: why)
             }
+            let isDocker = (exe as NSString).lastPathComponent == "docker"
+            if isDocker, !Shell.run(exe, ["info", "--format", "{{.ServerVersion}}"], timeout: 20, environment: tools.environment).succeeded {
+                return .init(id: it.id, title: it.title, status: .failed, bytes: 0, message: L("Docker çalışmıyor; Docker kartındaki \"Docker'ı başlat ve tara\" ile aç"))
+            }
             let before = it.path.map { DiskUsage.measure($0, cancel: cancel).bytes }
-            let r = Shell.run(exe, args, timeout: 1800, environment: tools.environment)
+            // Uygulamanın çalışma klasörü "/" (salt okunur): araçlar oraya geçici dosya yazmaya çalışınca EROFS veriyordu.
+            let r = Shell.run(exe, args, timeout: 1800, environment: tools.environment, currentDirectory: workDirectory)
             guard r.succeeded else {
                 let msg = (r.stderr.isEmpty ? r.stdout : r.stderr).trimmingCharacters(in: .whitespacesAndNewlines)
                 if fallback, it.path != nil { return trash(it, snap: snap) }
                 return .init(id: it.id, title: it.title, status: .failed, bytes: 0, message: r.timedOut ? L("zaman aşımı") : String(msg.suffix(240)))
             }
             var freed = it.bytes
+            if isDocker { freed = DockerRules.reclaimed(r.stdout) ?? (args.first == "rm" ? it.bytes : 0) }
             if let b = before, let p = it.path {
                 let after = FileManager.default.fileExists(atPath: p) ? DiskUsage.measure(p, cancel: cancel).bytes : 0
                 freed = max(0, b - after)

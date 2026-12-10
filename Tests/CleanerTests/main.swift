@@ -1108,7 +1108,7 @@ do {
     check(older?.safety == .safe && older?.selected == true, "DeviceSupport: aynı modelin eski sürümü güvenli")
     check(!rep.items.contains { $0.section == .unknown && ($0.path?.contains("DeviceSupport") ?? false) }, "DeviceSupport: bilinmeyenlerde derin alt yol yok")
     let cx = rep.items.first { $0.id == "ai:codexruntimes" }
-    check(cx?.safety == .caution && cx?.selected == false, "Codex çalışma zamanları: Codex açıkken dikkat")
+    check(cx?.safety == .caution && cx?.selected == false, "Codex güncel çalışma zamanı: dikkat, seçili değil")
     let clouds = rep.items.filter { $0.id.hasPrefix("cloud:") }
     check(clouds.count == 2 && clouds.allSatisfy { $0.removal == .none && !$0.selected }, "Bulut: 2 sağlayıcı, silinemez")
     check(clouds.contains { $0.title == "Google Drive" } && clouds.contains { $0.title == "iCloud Drive" }, "Bulut: sağlayıcı adı")
@@ -1209,6 +1209,213 @@ do {
     let legacy = #"{"format":1,"appVersion":"1.9.19","date":"2026-12-10T00:00:00Z","host":"h","osVersion":"x","home":"/Users/u","duration":1,"cancelled":false,"items":[],"denied":[],"snapshots":[],"scannedFiles":0,"scannedBytes":0,"notes":[]}"#
     check((try? FullScanStore.decoder().decode(FullScanReport.self, from: Data(legacy.utf8)))?.fullDiskAccess == nil, "1.9.19 raporu çözülür")
     FullScanStore.directoryOverride = nil
+}
+
+// MARK: Güvenli temizlik alanları
+do {
+    let now = Date(timeIntervalSince1970: 1_800_000_000)   // 2027-01-15
+    // --- Docker (fikstür: `docker system df -v --format '{{json .}}'`)
+    check(DockerRules.parseSize("1.339GB") == 1_339_000_000 && DockerRules.parseSize("666kB") == 666_000 && DockerRules.parseSize("95B") == 95
+          && DockerRules.parseSize("0B") == 0 && DockerRules.parseSize("13.5MB") == 13_500_000, "Docker boyutları (ondalık)")
+    check(DockerRules.parseDate("2026-12-09 20:43:54 +0300 +03") == Date(timeIntervalSince1970: 1_796_838_234), "Docker tarihi (+0300)")
+    check(DockerRules.parseDate("2026-11-24 18:34:00.627492882 +0000 UTC") != nil, "Docker tarihi (UTC, kesirli)")
+    check(DockerRules.reclaimed("Deleted Images:\nx\n\nTotal reclaimed space: 1.2GB\n") == 1_200_000_000, "prune çıktısı: açılan alan")
+    check(DockerRules.reclaimed("ID\tRECLAIMABLE\nabc\ttrue\nTotal:\t20.69GB\n") == 20_690_000_000, "builder prune çıktısı: açılan alan")
+    let dfJSON = """
+    {"Images":[
+      {"Containers":"2","CreatedAt":"2027-01-10 10:00:00 +0000 UTC","ID":"sha256:aaa","Repository":"web","Tag":"dev","Size":"351MB","SharedSize":"13.5MB","UniqueSize":"337.7MB"},
+      {"Containers":"0","CreatedAt":"2026-12-01 10:00:00 +0000 UTC","ID":"sha256:bbb","Repository":"<none>","Tag":"<none>","Size":"200MB","SharedSize":"0B","UniqueSize":"200MB"},
+      {"Containers":"0","CreatedAt":"2026-11-01 10:00:00 +0000 UTC","ID":"sha256:ccc","Repository":"node","Tag":"22","Size":"1.63GB","SharedSize":"1.339GB","UniqueSize":"291.7MB"}],
+     "Containers":[
+      {"ID":"c1","Names":"web-1","State":"running","Status":"Up 2 hours","CreatedAt":"2026-12-01 10:00:00 +0300 +03","Size":"41kB"},
+      {"ID":"c2","Names":"migrate-1","State":"exited","Status":"Exited (0) 3 weeks ago","CreatedAt":"2026-12-01 10:00:00 +0300 +03","Size":"8.19kB"},
+      {"ID":"c3","Names":"vault-1","State":"exited","Status":"Exited (0) 2 weeks ago","CreatedAt":"2026-11-24 21:52:39 +0300 +03","Size":"465MB"},
+      {"ID":"c4","Names":"fresh-1","State":"exited","Status":"Exited (0) 1 hour ago","CreatedAt":"2027-01-15 07:00:00 +0300 +03","Size":"1MB"}],
+     "Volumes":[
+      {"Name":"pgdata","Links":"1","Size":"172.3MB"},
+      {"Name":"old_pgdata","Links":"0","Size":"121MB"},
+      {"Name":"0278f803c8a0aa0278f803c8a0aa0278f803c8a0aa0278f803c8a0aa0278f803","Links":"0","Size":"0B"}],
+     "BuildCache":[
+      {"ID":"b1","InUse":"false","Shared":"false","Size":"2GB","LastUsedAt":"2026-11-24 18:34:00.6 +0000 UTC"},
+      {"ID":"b3","InUse":"false","Shared":"true","Size":"5GB","LastUsedAt":"2026-11-24 18:34:00.6 +0000 UTC"},
+      {"ID":"b2","InUse":"true","Size":"1GB","LastUsedAt":"2027-01-14 18:34:00 +0000 UTC"}]}
+    """
+    let df = DockerRules.parseDF(Data(dfJSON.utf8))!
+    check(df.images.count == 3 && df.containers.count == 4 && df.volumes.count == 3 && df.buildCache.count == 3, "df -v ayrıştırma")
+    let dItems = DockerRules.items(df: df, unusedNetworks: 2, now: now)
+    func d(_ id: String) -> FullItem? { dItems.first { $0.id == id } }
+    check(d("docker:dangling")?.bytes == 200_000_000 && d("docker:dangling")?.safety == .safe && d("docker:dangling")?.selected == true, "sarkan imajlar: güvenli, seçili")
+    check(d("docker:stopped")?.removal == .command(tool: "docker", args: ["rm", "c2"], fallbackTrash: false), "eski durmuş küçük kapsayıcı: yalnızca o silinir (yeni durmuş ve çalışan dokunulmaz)")
+    check(d("docker:ctr:c3")?.safety == .caution && d("docker:ctr:c3")?.selected == false, "içine 465 MB yazılmış durmuş kapsayıcı: dikkat")
+    check(d("docker:networks")?.safety == .safe && d("docker:networks")?.title.contains("2") == true, "kullanılmayan ağlar")
+    check(d("docker:buildcache")?.bytes == 2_000_000_000 && d("docker:buildcache")?.safety == .safe, "derleme önbelleği: yalnızca kullanılmayan, paylaşılanlar sayılmaz (Docker Reclaimable)")
+    check(d("docker:unusedimages")?.safety == .caution && d("docker:unusedimages")?.selected == false && d("docker:unusedimages")?.bytes == 291_700_000, "kullanılmayan etiketli imajlar: dikkat, seçili değil")
+    check(d("docker:volumes")?.removal == FullRemoval.none && d("docker:volumes")?.safety == .suggest && d("docker:volumes")?.explain.contains("old_pgdata") == true
+          && d("docker:volumes")?.explain.contains("pgdata (") == false || d("docker:volumes")?.explain.contains("old_pgdata (") == true, "birimler: yalnızca öneri, asla silinmez, adlarıyla")
+    check(dItems.allSatisfy { $0.area == .docker }, "Docker öğeleri Docker alanında")
+    check(DockerRules.detect(home: "/h", fileExists: { $0 == "/Applications/Docker.app" }).0 == .desktop
+          && DockerRules.detect(home: "/h", fileExists: { $0 == "/h/.colima" }).0 == .colima
+          && DockerRules.detect(home: "/h", fileExists: { _ in false }).0 == .none, "Docker motoru algılama")
+
+    // Tarayıcıda: Docker çalışmıyorsa durum + sanal disk; çalışıyorsa önizleme.
+    let dh = tmp + "/docker-home"
+    let raw = dh + "/Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw"
+    try! fm.createDirectory(atPath: (raw as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+    _ = fm.createFile(atPath: raw, contents: Data(count: 2_000_000))
+    let ds = FullScanner(home: dh, now: now)
+    ds.scanSystemPaths = false
+    ds.fdaProbe = { _ in .granted }
+    var dockerUp = false
+    ds.commandOutput = { tool, args in
+        if tool == "docker" && args.first == "info" { return dockerUp ? "29.0.0" : nil }
+        if tool == "docker" && args.starts(with: ["system", "df"]) { return dfJSON }
+        if tool == "docker" && args.first == "network" { return "n1\nn2\n" }
+        return nil
+    }
+    let r0 = ds.scan()
+    check(r0.docker?.engine == .desktop && r0.docker?.running == false && (r0.docker?.diskBytes ?? 0) > 0, "Docker kurulu, çalışmıyor: durum ve sanal disk boyutu")
+    check(r0.items(area: .docker).map { $0.id } == ["docker:disk"], "Docker kapalıyken yalnızca sanal disk satırı")
+    dockerUp = true
+    let up = FullScanner(home: dh, now: now)
+    up.commandOutput = ds.commandOutput; up.scanSystemPaths = false
+    let area = up.dockerAreaOnly()
+    check(area.status?.running == true && area.items.contains { $0.id == "docker:buildcache" } && area.items.contains { $0.id == "docker:disk" }, "Docker açılınca önizleme yenilenir")
+
+    // --- Simülatörler
+    let devJSON = """
+    {"devices":{
+     "com.apple.CoreSimulator.SimRuntime.iOS-27-2":[
+       {"udid":"P18","name":"iPhone 18 Pro","state":"Booted","isAvailable":true,"lastUsedAt":"2027-01-15T07:00:00Z","dataPathSize":4162527232},
+       {"udid":"P15","name":"iPhone 15","state":"Shutdown","isAvailable":true,"lastUsedAt":"2026-10-01T10:00:00Z","dataPathSize":1000000000},
+       {"udid":"PAD","name":"iPad Air","state":"Shutdown","isAvailable":true,"dataPathSize":300000}],
+     "com.apple.CoreSimulator.SimRuntime.iOS-17-0":[
+       {"udid":"OLD","name":"iPhone 14","state":"Shutdown","isAvailable":false,"dataPathSize":500000000}],
+     "com.apple.CoreSimulator.SimRuntime.watchOS-11-0":[
+       {"udid":"W1","name":"Apple Watch","state":"Shutdown","isAvailable":true,"lastUsedAt":"2025-01-01T10:00:00Z","dataPathSize":200000000}]}}
+    """
+    let rtJSON = """
+    {"A":{"identifier":"A","platformIdentifier":"com.apple.platform.iphonesimulator","version":"27.2","sizeBytes":8315434484,"deletable":true,"lastUsedAt":"2027-01-15T07:00:00Z"},
+     "B":{"identifier":"B","platformIdentifier":"com.apple.platform.iphonesimulator","version":"26.0","sizeBytes":7000000000,"deletable":true},
+     "C":{"identifier":"C","platformIdentifier":"com.apple.platform.watchsimulator","version":"11.0","sizeBytes":3000000000,"deletable":true}}
+    """
+    let devs = SimulatorRules.parseDevices(Data(devJSON.utf8))
+    let rts = SimulatorRules.parseRuntimes(Data(rtJSON.utf8))
+    check(devs.count == 5 && devs.first { $0.udid == "P18" }?.booted == true && devs.first { $0.udid == "W1" }?.platform == "watchOS", "simctl cihazları ayrıştırma")
+    check(rts.count == 3 && rts.first { $0.identifier == "C" }?.platform == "watchOS", "simctl sürümleri ayrıştırma")
+    let sItems = SimulatorRules.items(devices: devs, runtimes: rts, now: now)
+    func si(_ id: String) -> FullItem? { sItems.first { $0.id == id } }
+    check(si("sim:unavailable")?.safety == .safe && si("sim:unavailable")?.bytes == 500_000_000, "kullanılamayan simülatörler: güvenli")
+    check(si("sim:dev:P15")?.safety == .caution && si("sim:dev:P15")?.selected == false
+          && si("sim:dev:P15")?.removal == .command(tool: "/usr/bin/xcrun", args: ["simctl", "delete", "P15"], fallbackTrash: false), "uzun süredir açılmamış cihaz: dikkat, simctl delete")
+    check(si("sim:dev:PAD") != nil, "hiç açılmamış cihaz da listelenir")
+    check(si("sim:dev:P18") == nil && si("sim:booted:P18")?.removal == FullRemoval.none, "açık iPhone 18 Pro silinmez/sıfırlanmaz")
+    check(si("sim:dev:W1") == nil, "platformun tek cihazı (Apple Watch) her zaman kalır")
+    check(!sItems.contains { if case .command(_, let a, _) = $0.removal { return a.contains("erase") } else { return false } }, "asla erase yok")
+    check(si("sim:rt:A")?.removal == FullRemoval.none && si("sim:rt:B")?.safety == .caution
+          && si("sim:rt:B")?.removal == .command(tool: "/usr/bin/xcrun", args: ["simctl", "runtime", "delete", "B"], fallbackTrash: false), "en yeni iOS sürümü kalır, eskisi dikkat")
+    check(si("sim:rt:C")?.removal == FullRemoval.none, "watchOS'un tek sürümü kalır")
+    check(sItems.allSatisfy { $0.area == .simulators }, "simülatör öğeleri alanında")
+
+    // Tarayıcıda: simülatör önbelleği + cihaz desteği alana bağlanır.
+    let shh = tmp + "/sim-home"
+    func ws(_ rel: String, _ n: Int) { let p = shh + "/" + rel; try! fm.createDirectory(atPath: (p as NSString).deletingLastPathComponent, withIntermediateDirectories: true); _ = fm.createFile(atPath: p, contents: Data(count: n)) }
+    ws("Library/Developer/CoreSimulator/Caches/dyld/x", 2_000_000)
+    ws("Library/Developer/Xcode/iOS DeviceSupport/iPhone17,2 26.0 (23A1)/Symbols/x", 2_000_000)
+    ws("Library/Developer/Xcode/iOS DeviceSupport/iPhone17,2 27.2.1 (24B156)/Symbols/x", 2_000_000)
+    let ss = FullScanner(home: shh, now: now)
+    ss.scanSystemPaths = false; ss.fdaProbe = { _ in .granted }
+    ss.commandOutput = { tool, args in
+        guard tool == "/usr/bin/xcrun" else { return nil }
+        return args.contains("runtime") ? rtJSON : devJSON
+    }
+    let sr = ss.scan()
+    let simArea = sr.items(area: .simulators)
+    check(simArea.contains { $0.id == "sim:cache:Library/Developer/CoreSimulator/Caches" && $0.safety == .safe }, "simülatör önbelleği alanda, güvenli")
+    check(simArea.contains { $0.id.hasPrefix("ds:") && $0.title.contains("26.0") && $0.safety == .safe }, "eski cihaz desteği simülatör alanına bağlı")
+    check(sr.items(in: .ide).allSatisfy { $0.area == nil }, "alan öğeleri bölüm listesinde tekrar edilmez")
+
+    // --- Yapay zekâ önbellekleri
+    check(AICacheRules.isPartialDownload("abc.incomplete") && AICacheRules.isPartialDownload("sha256-1-partial-0") && AICacheRules.isPartialDownload("model.gguf.part")
+          && !AICacheRules.isPartialDownload("model.safetensors"), "yarım indirme adları")
+    check(AICacheRules.staleVersions(["0.170.0", "0.175.0", "0.160.1"], current: nil) == ["0.160.1", "0.170.0"], "eski sürümler: en yenisi kalır")
+    check(AICacheRules.staleVersions(["0.170.0", "0.175.0"], current: "0.170.0") == ["0.175.0"], "eski sürümler: güncel (current) kalır")
+    check(AICacheRules.staleVersions(["1.0"], current: nil).isEmpty, "tek sürüm: hiçbiri")
+    let ah = tmp + "/ai-home"
+    func wa(_ rel: String, _ n: Int) { let p = ah + "/" + rel; try! fm.createDirectory(atPath: (p as NSString).deletingLastPathComponent, withIntermediateDirectories: true); _ = fm.createFile(atPath: p, contents: Data(count: n)) }
+    wa(".cache/huggingface/hub/models--org--m/blobs/aaa", 3_000_000)
+    wa(".cache/huggingface/hub/models--org--m/blobs/bbb.incomplete", 1_500_000)
+    wa(".cache/huggingface/hub/.locks/models--org--m/aaa.lock", 10)
+    wa(".cache/huggingface/hub/models--org--m/refs/main", 0)
+    try! "rev2".write(toFile: ah + "/.cache/huggingface/hub/models--org--m/refs/main", atomically: true, encoding: .utf8)
+    try! fm.createDirectory(atPath: ah + "/.cache/huggingface/hub/models--org--m/snapshots/rev2", withIntermediateDirectories: true)
+    try! fm.createSymbolicLink(atPath: ah + "/.cache/huggingface/hub/models--org--m/snapshots/rev2/model.bin", withDestinationPath: "../../blobs/aaa")
+    wa(".codex/packages/app-server-daemon/releases/0.170.0/bin", 2_000_000)
+    wa(".codex/packages/app-server-daemon/releases/0.175.0/bin", 2_000_000)
+    try! fm.createSymbolicLink(atPath: ah + "/.codex/packages/app-server-daemon/current", withDestinationPath: "releases/0.175.0")
+    wa(".cache/codex-runtimes/codex-primary-runtime/dependencies/x", 2_000_000)
+    wa(".cache/codex-runtimes/codex-runtime-0.9/dependencies/x", 2_000_000)
+    wa(".ollama/models/manifests/registry.ollama.ai/library/llama3/latest", 0)
+    try! #"{"config":{"size":10},"layers":[{"size":4000000000}]}"#.write(toFile: ah + "/.ollama/models/manifests/registry.ollama.ai/library/llama3/latest", atomically: true, encoding: .utf8)
+    try! fm.setAttributes([.modificationDate: now.addingTimeInterval(-90 * 86400)], ofItemAtPath: ah + "/.ollama/models/manifests/registry.ollama.ai/library/llama3/latest")
+    let asx = FullScanner(home: ah, now: now)
+    asx.runTools = false; asx.scanSystemPaths = false; asx.fdaProbe = { _ in .granted }
+    let ar = asx.scan()
+    let aiArea = ar.items(area: .ai)
+    func ai(_ id: String) -> FullItem? { aiArea.first { $0.id == id } }
+    check(ai("aiarea:partial")?.safety == .safe && ai("aiarea:partial")?.selected == true && ai("aiarea:partial")?.paths.count == 2, "yarım indirme + kilit: güvenli, seçili (\(ai("aiarea:partial")?.paths ?? []))")
+    check(ai("aiarea:codexreleases")?.paths == [ah + "/.codex/packages/app-server-daemon/releases/0.170.0"] && ai("aiarea:codexreleases")?.safety == .safe, "Codex eski sürümü güvenli, güncel (current) kalır")
+    check(ai("ai:codexruntime:codex-runtime-0.9")?.safety == .safe && ai("ai:codexruntimes")?.selected == false, "Codex eski çalışma zamanı güvenli; güncel olan seçili değil")
+    let model = aiArea.first { $0.group == "Hugging Face" && $0.title.hasPrefix("model:") }
+    check(model != nil && model?.selected == false, "HF modelinin kendisi asla önceden seçilmez")
+    let oll = aiArea.first { $0.group == "Ollama" }
+    check(oll?.safety == .suggest && oll?.selected == false && oll?.note.contains("gündür kullanılmadı") == true, "Ollama modeli: yalnızca öneri, kullanılmama süresiyle")
+    check(aiArea.filter { $0.selected }.allSatisfy { $0.safety == .safe }, "AI alanında yalnızca güvenliler seçili")
+
+    // --- Uygulama önbellekleri: açık uygulama eşleşmesi ve macOS hizmetleri
+    let ch = tmp + "/caches-home"
+    func wc(_ rel: String) { let p = ch + "/" + rel; try! fm.createDirectory(atPath: (p as NSString).deletingLastPathComponent, withIntermediateDirectories: true); _ = fm.createFile(atPath: p, contents: Data(count: 6_000_000)) }
+    wc("Library/Caches/CloudKit/x"); wc("Library/Caches/GeoServices/x"); wc("Library/Caches/com.apple.mediaanalysisd/x"); wc("Library/Caches/Google/Chrome/x")
+    wc("Library/Caches/com.example.tool/x")
+    let cs = FullScanner(home: ch, now: now)
+    cs.runTools = false; cs.scanSystemPaths = false; cs.fdaProbe = { _ in .granted }
+    cs.runningBundleIDs = ["com.google.Chrome"]
+    check(cs.isAppRunning("Google") && cs.isAppRunning("com.google.Chrome") && !cs.isAppRunning("com.example.tool"), "açık uygulama: klasör adı paket kimliğinin parçası")
+    let cr = cs.scan()
+    func cache(_ suffix: String) -> FullItem? { cr.items.first { $0.path?.hasSuffix(suffix) == true } }
+    for n in ["CloudKit", "GeoServices", "com.apple.mediaanalysisd"] {
+        check(cache("Caches/" + n)?.removal == FullRemoval.none && cache("Caches/" + n)?.selected == false, "macOS hizmeti önbelleği silinmez, seçili gelmez: \(n)")
+    }
+    check(cache("Caches/Google")?.safety == .caution && cache("Caches/Google")?.selected == false, "Chrome açıkken Google önbelleği: dikkat")
+    check(cache("Caches/com.example.tool")?.safety == .safe, "kapalı uygulamanın önbelleği güvenli")
+
+    // --- Silme: açık dosyalar bırakılır, gerisi Çöp'e; araç komutları ev klasöründe çalışır.
+    let eh = tmp + "/exec-home"
+    func we(_ rel: String) { let p = eh + "/" + rel; try! fm.createDirectory(atPath: (p as NSString).deletingLastPathComponent, withIntermediateDirectories: true); _ = fm.createFile(atPath: p, contents: Data(count: 1_000_000)) }
+    we("Library/Caches/Google/Chrome/Default/GPUCache/index"); we("Library/Caches/Google/Chrome/Default/GPUCache/data_1")
+    we("Library/Caches/Google/Chrome/Default/Cache/f_0001"); we("Library/Caches/Google/Chrome/Default/Cache/f_0002")
+    let openIdx = OpenFileIndex(open: [eh + "/Library/Caches/Google/Chrome/Default/GPUCache/index"], cwds: [])
+    let ex = FullScanExecutor(home: eh, neverTouch: [])
+    ex.snapshotProvider = { SystemSnapshot(openFiles: openIdx, processes: ProcessList(procs: [])) }
+    var trashed: [String] = []
+    ex.trashHandler = { url in trashed.append(url.path); try fm.removeItem(at: url) }
+    var gItem = FullItem(section: .apps, group: "Google", title: "Chrome", path: eh + "/Library/Caches/Google", bytes: 4_000_000, explain: "", safety: .safe, removal: .trash)
+    gItem.selected = true
+    let res = ex.run([gItem])
+    check(res.first?.status == .trashed && (res.first?.bytes ?? 0) >= 3_000_000, "açık bir dosya varken gerisi Çöp'e taşınır (\(res.first?.message ?? ""))")
+    check(fm.fileExists(atPath: eh + "/Library/Caches/Google/Chrome/Default/GPUCache/index") && !fm.fileExists(atPath: eh + "/Library/Caches/Google/Chrome/Default/GPUCache/data_1")
+          && !fm.fileExists(atPath: eh + "/Library/Caches/Google/Chrome/Default/Cache"), "yalnızca açık dosya kaldı")
+    check(res.first?.message.contains("1 açık dosya") == true, "bırakılan açık dosya sayısı bildirilir")
+    var cmdItem = FullItem(section: .packages, group: "pnpm", title: "pnpm", path: nil, bytes: 0, explain: "", safety: .safe,
+                           removal: .command(tool: "/bin/sh", args: ["-c", "pwd > cwd.txt"], fallbackTrash: false))
+    cmdItem.selected = true
+    let cres = ex.run([cmdItem])
+    let cwd = (try? String(contentsOfFile: eh + "/cwd.txt", encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+    check(cres.first?.status == .command && cwd.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path } == URL(fileURLWithPath: eh).resolvingSymlinksInPath().path,
+          "araç komutu ev klasöründe çalışır, '/' değil (EROFS düzeltmesi): \(cwd ?? "-")")
+    var uvLike = FullItem(section: .packages, group: "uv", title: "uv", path: eh + "/Library/Caches/Google/Chrome/Default/GPUCache", bytes: 0, explain: "", safety: .safe,
+                          removal: .command(tool: "/usr/bin/true", args: [], fallbackTrash: false))
+    uvLike.selected = true
+    check(ex.run([uvLike]).first?.status == .command, "araç komutu açık dosya yüzünden atlanmaz (araç kendisi yönetir)")
 }
 
 // MARK: Dil
