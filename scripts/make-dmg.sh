@@ -50,14 +50,13 @@ KURULUM
 2) Applications'ta Workstation'a sağ tıkla › Aç (ilk seferde macOS onay ister).
    Mac mini simgesi menü çubuğunda belirir; modlar (Masaüstü / Uyku / Remote) hemen çalışır.
 
-İSTEĞE BAĞLI (önerilir): Kurulum.command
-Sürükleyerek kurduğunda şunlar henüz kurulu değildir:
+YARDIMCILAR
+Workstation'ın ilk açılışında Kurulumu tamamla'yı seçip macOS yönetici onayı ver:
   • fan kontrolü (wm-fanhelper yardımcısı)
   • parolasız mod geçişi (pmset için sudoers kuralı; yoksa Uyku/Remote güç ayarları uygulanamaz)
   • terminal komutları: workstation, workstation-connect  (ssh studio workstation remote)
-  • açılışta otomatik başlatma
-Bunlar için bu penceredeki Kurulum.command dosyasına sağ tıkla › Aç. Mac parolan bir kez sorulur.
-Kurulum.command uygulamayı Applications'a da kopyalar; yani sürüklemeden doğrudan onu da kullanabilirsin.
+Kurulum.command aynı yardımcıları kurar ve Workstation'ı Giriş Öğeleri'ne ekler.
+DMG'de Kurulum.command dosyasına sağ tıkla › Aç. Sürüklemeden de doğrudan bunu kullanabilirsin.
 Sonradan çalıştırmak için Terminal'de:
   /Applications/Workstation.app/Contents/Resources/postinstall.sh
 

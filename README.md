@@ -115,9 +115,11 @@ stateDiagram-v2
 
 ### Kapatma ve açılış planı
 
-**Ayarlar › Otomasyon › Kapatma ve açılış planı** bölümünden Mac'in kapanacağı ve açılacağı günleri ve saatleri ayrı ayrı seçebilirsin. Açılış saati seçmezsen istersen mevcut mod kuralına göre uyandırabilirsin. macOS'un planlı kapanışı için Mac'in o saatte uyanık ve oturumun açık olması gerekir. Kaydedilmemiş belgeler kapanışı engelleyebilir.
+**Uyku › Kapatma ve açılış planı** bölümünden Mac'in kapanacağı ve açılacağı günleri ve saatleri ayrı ayrı seçebilirsin. Açılış saati seçmezsen istersen mevcut mod kuralına göre uyandırabilirsin. macOS'un planlı kapanışı için Mac'in o saatte uyanık ve oturumun açık olması gerekir. Kaydedilmemiş belgeler kapanışı engelleyebilir.
 
 **Mac açıldıktan sonra Remote’a geç** seçeneği, ilk oturum açıldığında Workstation'ı Remote moduna alır. Fiziksel monitörler sanal ekran hazır olunca kapatılır. FileVault açıksa önce diskin kilidini açıp oturum açman gerekir. Workstation'ın otomatik başlaması için Giriş Öğeleri'nde kayıtlı olması gerekir.
+
+İlk açılışta **Kurulumu tamamla** düğmesiyle macOS yönetici onayı vererek fan ve güç yardımcılarını kurabilirsin. Bu düğme gerektiğinde Fan ve Kapatma ve açılış planı bölümlerinde de görünür.
 
 ## Tools
 
@@ -270,7 +272,7 @@ Tests/run-tests.sh                 # çekirdek testleri (macOS ya da Linux)
 - **Yeni sürüm yayınlamak:** `VERSION`'ı artır, `scripts/version.sh sync` çalıştır, commit'le, sonra
 
   ```bash
-  git tag v1.9.22 && git push origin v1.9.22
+  git tag v1.9.23 && git push origin v1.9.23
   ```
 
   GitHub Actions ([`release.yml`](.github/workflows/release.yml)) testleri çalıştırır, evrensel derler ve sürüme `Workstation-<sürüm>.dmg`, `.zip`, `SHA256SUMS.txt` ve `latest.json` ekler. Sürüm adında `-` varsa (ör. `v1.9.0-beta.1`) beta olarak yayınlanır.

@@ -656,6 +656,7 @@ private struct SleepTab: View {
         VStack(alignment: .leading, spacing: 10) {
             SleepInfoCard()
             SleepStartButton(model: model)
+            PowerScheduleCard(model: model)
         }
     }
 }
@@ -884,7 +885,6 @@ private struct SettingsCards: View {
             SectionTitle(text: L("OTOMASYON"))
             AutoSwitchCard(model: model)
             ScheduleCard(model: model)
-            PowerScheduleCard(model: model)
             AudioCard(model: model)
             LocalInputCard(model: model)
             NotificationsCard(model: model)
@@ -1251,6 +1251,7 @@ private struct FanToolCard: View {
         VStack(alignment: .leading, spacing: 12) {
             FanHeader(model: model)
             FanCardBody(model: model)
+            HelpersBanner(updater: model.updater)
         }
         .cardStyle()
     }
@@ -1394,7 +1395,7 @@ private struct FanNoteView: View {
     var body: some View {
         let text: String
         if !model.fanHelperInstalled {
-            text = L("Fan hızını değiştirmek için kurulumu bir kez daha çalıştır. Şimdilik sadece izleyebilirsin.")
+            text = L("Fan hızını değiştirmek için yönetici onayı gerekir.")
         } else if let n = model.fanNote {
             text = n
         } else {

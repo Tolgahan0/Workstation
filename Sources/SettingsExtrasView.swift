@@ -163,6 +163,7 @@ struct ScheduleCard: View {
 struct PowerScheduleCard: View {
     @ObservedObject var model: PanelModel
     @AppStorage(ScheduleSettings.remoteAtStartupKey) private var remoteAtStartup = false
+    @State private var expanded = false
 
     private var wakeBinding: Binding<Bool> {
         Binding(get: { model.schedule.wakeEnabled }, set: { enabled in
@@ -173,8 +174,17 @@ struct PowerScheduleCard: View {
     }
 
     var body: some View {
+        DisclosureGroup(isExpanded: $expanded) {
+            controls.padding(.top, 8)
+        } label: {
+            Label(L("Kapatma ve açılış planı"), systemImage: "power")
+                .font(.system(size: 12, weight: .medium))
+        }
+        .cardStyle()
+    }
+
+    private var controls: some View {
         VStack(alignment: .leading, spacing: 8) {
-            CardTitleRow(icon: "power", title: L("Kapatma ve açılış planı"), subtitle: nil)
             PowerScheduleEventRow(model: model, keyPath: \.shutdown, initial: .init(hour: 23, minute: 30),
                                   title: L("Güvenli kapat"), timeLabel: L("Kapatma saati"))
             if model.schedule.shutdown?.enabled == true {
@@ -204,8 +214,8 @@ struct PowerScheduleCard: View {
             } else if model.schedule.powerScheduleArguments != nil {
                 NoteText(text: L("Güç planı macOS’a kaydedildi."))
             }
+            HelpersBanner(updater: model.updater)
         }
-        .cardStyle()
     }
 }
 

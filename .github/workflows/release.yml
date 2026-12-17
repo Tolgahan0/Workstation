@@ -51,7 +51,7 @@ jobs:
             echo
             if [[ -n "$PREV" ]]; then git log --pretty='- %s' "$PREV..HEAD"; else git log --pretty='- %s' -n 30; fi
             echo
-            echo "**Kurulum:** DMG'yi aç, Workstation'ı Applications'a sürükle, sağ tık › Aç. Fan kontrolü, parolasız mod geçişi ve \`workstation\` komutu için DMG'de aşağı kaydır: \`Kurulum.command\` › sağ tık › Aç (bir kez)."
+            echo "**Kurulum** — DMG'yi aç, Workstation'ı Applications'a sürükle ve aç. Fan kontrolü, güç zamanlaması ve Terminal komutları için Workstation'da **Kurulumu tamamla** seçeneğini kullan."
           } > notes.md
           cat notes.md
 

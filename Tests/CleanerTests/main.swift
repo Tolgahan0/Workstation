@@ -290,6 +290,33 @@ do {
     try! Updater.swapScript.write(toFile: sp, atomically: true, encoding: .utf8)
     check(Shell.run("/bin/bash", ["-n", sp], timeout: 10).succeeded, "güncelleme betiği geçerli bash")
     check(Updater.swapScript.contains("xattr -dr com.apple.quarantine") && Updater.swapScript.contains("WorkstationMode.app"), "betik karantina + eski uygulama")
+
+    let app = URL(fileURLWithPath: tmp + "/HelperSetup.app")
+    let resources = app.appendingPathComponent("Contents/Resources")
+    let installedBin = URL(fileURLWithPath: tmp + "/helper-setup-bin")
+    try! FileManager.default.createDirectory(at: resources.appendingPathComponent("bin"), withIntermediateDirectories: true)
+    try! FileManager.default.createDirectory(at: installedBin, withIntermediateDirectories: true)
+    let installedCLI = installedBin.appendingPathComponent("workstation").path
+    let installedFan = installedBin.appendingPathComponent("wm-fanhelper").path
+    func executable(_ url: URL) {
+        try! "fixture".write(to: url, atomically: true, encoding: .utf8)
+        try! FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+    }
+    func needsSetup(canRun: ([String]) -> Bool = { _ in true }) -> Bool {
+        Updater.helpersNeedSetup(app: app, installedCLIPath: installedCLI, installedHelperPath: installedFan, canRunAsRoot: canRun)
+    }
+    executable(resources.appendingPathComponent("install-helper.sh"))
+    check(needsSetup(), "yeni Mac'te yardımcı kurulumu teklif edilir")
+    for name in ["workstation", "workstation-connect"] {
+        executable(resources.appendingPathComponent("bin/\(name)"))
+        executable(installedBin.appendingPathComponent(name))
+    }
+    executable(resources.appendingPathComponent("wm-fanhelper"))
+    check(needsSetup(), "yalnızca fan yardımcısı eksikse de kurulum gerekir")
+    executable(URL(fileURLWithPath: installedFan))
+    check(needsSetup { $0.first != installedFan }, "eksik fan yönetici izni algılanır")
+    check(needsSetup { $0.first != "/usr/bin/pmset" }, "eksik güç yönetici izni algılanır")
+    check(!needsSetup(), "yardımcılar ve izinler hazırsa kurulum sorulmaz")
 }
 
 // MARK: Zamanlanmış modlar: kapalı kural hiçbir şey tetiklememeli

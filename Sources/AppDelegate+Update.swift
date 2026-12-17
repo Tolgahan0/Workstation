@@ -173,32 +173,33 @@ extension AppDelegate {
 
     // MARK: Yardımcılar (fan yardımcısı + workstation komutu)
 
-    /// Kurulu yardımcılar eskiyse panelde "Yardımcıları güncelle" gösterir; güncellemeden sonraki ilk açılışta bir kez sorar.
+    /// Eksik izin veya yardımcı varsa sürüm başına bir kez kurulum teklif eder.
     func refreshHelperState(afterLaunch: Bool) {
         let u = panelModel.updater
         let app = URL(fileURLWithPath: Bundle.main.bundlePath)
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let outdated = Bundle.main.bundlePath.hasSuffix(".app") && Updater.helpersOutdated(app: app)
+            let needsSetup = Bundle.main.bundlePath.hasSuffix(".app") && Updater.helpersNeedSetup(app: app)
             DispatchQueue.main.async {
                 guard let self = self else { return }
-                u.helpersOutdated = outdated
-                guard afterLaunch else { return }
-                let key = "lastLaunchedVersion"
-                let previous = UserDefaults.standard.string(forKey: key)
-                UserDefaults.standard.set(self.currentAppVersion, forKey: key)
-                if outdated && previous != nil && previous != self.currentAppVersion {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.askToUpdateHelpers() }
+                u.helpersNeedSetup = needsSetup
+                guard afterLaunch, needsSetup else { return }
+                let key = "lastHelperSetupPromptVersion"
+                guard UserDefaults.standard.string(forKey: key) != self.currentAppVersion else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                    guard u.helpersNeedSetup, !u.helpersBusy else { return }
+                    UserDefaults.standard.set(self.currentAppVersion, forKey: key)
+                    self.askToUpdateHelpers()
                 }
             }
         }
     }
 
-    /// Güncellemeden sonra tek tıklık soru: macOS'un standart yönetici parolası penceresi (Terminal gerekmez).
+    /// Kurulum için macOS'un standart yönetici parolası penceresini açar.
     func askToUpdateHelpers() {
         let a = NSAlert()
-        a.messageText = L("Yardımcıları güncelle")
-        a.informativeText = L("Workstation %@ sürümüne güncellendi. Fan kontrolü, parolasız mod geçişi ve workstation komutu da güncellenmeli. macOS yönetici parolanı bir kez soracak.", currentAppVersion)
-        a.addButton(withTitle: L("Yardımcıları güncelle"))
+        a.messageText = L("Workstation kurulumunu tamamla")
+        a.informativeText = L("Fan kontrolü, güç zamanlaması ve Terminal komutları için Workstation yardımcılarını kurar. macOS yönetici onayı ister.")
+        a.addButton(withTitle: L("Kurulumu tamamla"))
         a.addButton(withTitle: L("Sonra"))
         // Modal DEĞİL: runModal ana iş parçacığını kilitler; kullanıcı uzaktayken (SSH/URL ile mod değişimi,
         // zamanlamalar, kapanış) pencere kapanana dek her şey beklerdi. Panelde aynı düğme zaten var.
@@ -240,6 +241,9 @@ extension AppDelegate {
                 if r.succeeded {
                     Log.info("Yardımcılar güncellendi")
                     u.helpersNote = L("Yardımcılar güncellendi")
+                    self?.panelModel.fanHelperInstalled = FanController.helperInstalled
+                    self?.refreshFanStatus()
+                    self?.applyPowerSchedule()
                 } else if r.stderr.contains("-128") {
                     u.helpersNote = L("İptal edildi")
                 } else {

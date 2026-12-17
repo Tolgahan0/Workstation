@@ -554,7 +554,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         stopResourcePolling()
     }
 
-    private func refreshFanStatus() {
+    func refreshFanStatus() {
         guard popover != nil else { return }
         refreshSystemStats()
         fans.readStatus { [weak self] status in

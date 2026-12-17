@@ -204,17 +204,25 @@ final class Updater {
     static let installedHelper = "/usr/local/libexec/wm-fanhelper"
     static let installedCLI = "/usr/local/bin/workstation"
 
-    /// Kurulu yardımcılar (fan yardımcısı ya da `workstation` komutu) bu uygulamanınkinden eski mi?
-    /// Hiç kurulmamışsa false (kullanıcı kurmamayı seçmiş olabilir; ısrar etmeyiz).
-    static func helpersOutdated(app: URL, fm: FileManager = .default) -> Bool {
+    static func helpersNeedSetup(
+        app: URL, installedCLIPath: String = installedCLI, installedHelperPath: String = installedHelper,
+        canRunAsRoot: ([String]) -> Bool = { Shell.run("/usr/bin/sudo", ["-n"] + $0, timeout: 5).succeeded }
+    ) -> Bool {
+        let fm = FileManager.default
         let res = app.appendingPathComponent("Contents/Resources")
-        let helperInstalled = fm.fileExists(atPath: installedHelper)
-        let cliInstalled = fm.fileExists(atPath: installedCLI)
-        guard helperInstalled || cliInstalled else { return false }
-        if helperInstalled && fm.fileExists(atPath: res.appendingPathComponent("wm-fanhelper").path) && helperChanged(newApp: app) { return true }
-        let bundledCLI = res.appendingPathComponent("bin/workstation").path
-        if cliInstalled, fm.fileExists(atPath: bundledCLI), !fm.contentsEqual(atPath: bundledCLI, andPath: installedCLI) { return true }
-        return false
+        guard fm.isExecutableFile(atPath: res.appendingPathComponent("install-helper.sh").path) else { return false }
+        let cliNames = ["workstation", "workstation-connect"]
+        let installedBin = URL(fileURLWithPath: installedCLIPath).deletingLastPathComponent()
+        for name in cliNames {
+            let bundled = res.appendingPathComponent("bin/\(name)").path
+            let installed = installedBin.appendingPathComponent(name).path
+            if !fm.isExecutableFile(atPath: installed) || !fm.contentsEqual(atPath: bundled, andPath: installed) { return true }
+        }
+        if fm.isExecutableFile(atPath: res.appendingPathComponent("wm-fanhelper").path) {
+            if !fm.isExecutableFile(atPath: installedHelperPath) || helperChanged(newApp: app) { return true }
+            if !canRunAsRoot([installedHelperPath, "version"]) { return true }
+        }
+        return !canRunAsRoot(["/usr/bin/pmset", "-g"])
     }
 
     /// AppleScript'in standart yönetici parolası penceresiyle install-helper.sh'i çalıştırır (Terminal gerekmez).

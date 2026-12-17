@@ -26,7 +26,7 @@ final class UpdateModel: ObservableObject {
     /// İndirme ilerlemesi (0…1); bilinmiyorsa nil.
     @Published var progress: Double?
     /// Kurulu fan yardımcısı / workstation komutu bu sürümden eski.
-    @Published var helpersOutdated = false
+    @Published var helpersNeedSetup = false
     @Published var helpersBusy = false
     /// "Yardımcılar güncellendi" / "İptal edildi" gibi sonuç metinleri de 5 sn sonra kaybolur.
     @Published var helpersNote: String? {
@@ -124,19 +124,19 @@ struct HelpersBanner: View {
     @ObservedObject var updater: UpdateModel
 
     var body: some View {
-        if updater.helpersOutdated || updater.helpersNote != nil {
+        if updater.helpersNeedSetup || updater.helpersNote != nil {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
-                    Image(systemName: updater.helpersOutdated ? "wrench.and.screwdriver.fill" : "checkmark.circle.fill")
+                    Image(systemName: updater.helpersNeedSetup ? "wrench.and.screwdriver.fill" : "checkmark.circle.fill")
                         .font(.system(size: 14))
-                        .foregroundColor(updater.helpersOutdated ? .orange : .green)
-                    Text(updater.helpersOutdated ? L("Yardımcılar güncel değil") : (updater.helpersNote ?? ""))
+                        .foregroundColor(updater.helpersNeedSetup ? .orange : .green)
+                    Text(updater.helpersNeedSetup ? L("Workstation kurulumunu tamamla") : (updater.helpersNote ?? ""))
                         .font(.system(size: 12, weight: .semibold))
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                if updater.helpersOutdated {
-                    Text(updater.helpersNote ?? L("Fan kontrolü ve workstation komutu için; parolan bir kez sorulur."))
+                if updater.helpersNeedSetup {
+                    Text(updater.helpersNote ?? L("Fan kontrolü, güç zamanlaması ve Terminal komutları için Workstation yardımcılarını kurar. macOS yönetici onayı ister."))
                         .font(.system(size: 10)).foregroundColor(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -145,7 +145,7 @@ struct HelpersBanner: View {
                         if updater.helpersBusy {
                             ProgressView().controlSize(.small)
                         } else {
-                            SmallButton(title: L("Yardımcıları güncelle"), icon: "lock.open", prominent: true, action: updater.onUpdateHelpers)
+                            SmallButton(title: L("Kurulumu tamamla"), icon: "lock.open", prominent: true, action: updater.onUpdateHelpers)
                                 .fixedSize()
                         }
                     }
@@ -153,7 +153,7 @@ struct HelpersBanner: View {
             }
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.orange.opacity(updater.helpersOutdated ? 0.12 : 0.0)))
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.orange.opacity(updater.helpersNeedSetup ? 0.12 : 0.0)))
             .transaction { $0.animation = nil }
         }
     }
