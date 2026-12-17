@@ -368,6 +368,13 @@ do {
     ss.startup?.enabled = true
     ss.startup?.weekdays = []
     check(ss.powerScheduleArguments == ["repeat"] + shutdown, "açılış günü seçilmediyse yalnızca kapanış yazılır")
+    let midnight = ScheduledPowerEvent.parseTime("00:30")
+    check(midnight?.hour == 0 && midnight?.minute == 30, "gece yarısı saat olarak korunur")
+    let morning = ScheduledPowerEvent.parseTime(" 8:05 ")
+    check(morning?.hour == 8 && morning?.minute == 5, "tek haneli saat ve baştaki dakika sıfırı")
+    for invalid in ["", "23", "23:", "23:3", "24:00", "23:60", "08:00:00", "-1:30"] {
+        check(ScheduledPowerEvent.parseTime(invalid) == nil, "eksik veya geçersiz saat kaydedilmez: \(invalid)")
+    }
 }
 
 // MARK: Güncelleme bildirimi, depo adı, test beslemesi

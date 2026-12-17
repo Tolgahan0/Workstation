@@ -221,6 +221,7 @@ struct PowerScheduleCard: View {
 
 private struct PowerScheduleEventRow: View {
     @ObservedObject var model: PanelModel
+    @State private var timeDraft: String?
     let keyPath: WritableKeyPath<ScheduleSettings, ScheduledPowerEvent?>
     let initial: ScheduledPowerEvent
     let title: String
@@ -240,31 +241,45 @@ private struct PowerScheduleEventRow: View {
         Binding(get: { event.enabled }, set: { enabled in update { $0.enabled = enabled } })
     }
 
-    private var time: Binding<Date> {
-        Binding(
-            get: { Calendar.current.date(bySettingHour: event.hour, minute: event.minute, second: 0, of: Date()) ?? Date() },
-            set: { date in
-                let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
-                guard let hour = parts.hour, let minute = parts.minute else { return }
-                update {
-                    $0.hour = hour
-                    $0.minute = minute
-                }
+    private var timeInput: Binding<String> {
+        Binding(get: { timeDraft ?? event.timeText }, set: { timeDraft = $0 })
+    }
+
+    private var parsedTime: (hour: Int, minute: Int)? {
+        timeDraft.flatMap(ScheduledPowerEvent.parseTime)
+    }
+
+    private func saveTime() {
+        guard let time = parsedTime else { return }
+        if time.hour != event.hour || time.minute != event.minute {
+            update {
+                $0.hour = time.hour
+                $0.minute = time.minute
             }
-        )
+        }
+        timeDraft = nil
     }
 
     var body: some View {
         ToggleRow(title: title, isOn: enabled)
+        HStack(spacing: 8) {
+            Text(timeLabel).font(.system(size: 11))
+            Spacer(minLength: 8)
+            TextField(timeLabel, text: timeInput, prompt: Text(L("SS:DD")))
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 12, design: .monospaced))
+                .multilineTextAlignment(.center)
+                .frame(width: 64)
+                .onSubmit(saveTime)
+                .onExitCommand { timeDraft = nil }
+            Button(L("Kaydet"), action: saveTime)
+                .controlSize(.small)
+                .disabled(parsedTime == nil || timeDraft == event.timeText)
+        }
+        if let timeDraft, timeDraft != event.timeText, parsedTime == nil {
+            NoteText(text: L("Saati 23:30 gibi, 24 saat biçiminde yaz."))
+        }
         if event.enabled {
-            HStack {
-                Text(timeLabel).font(.system(size: 11))
-                Spacer()
-                DatePicker(timeLabel, selection: time, displayedComponents: [.hourAndMinute])
-                    .labelsHidden()
-                    .datePickerStyle(.field)
-                    .frame(width: 70)
-            }
             WeekdayStrip(weekdays: event.weekdays, enabled: true) { day in
                 update {
                     if let index = $0.weekdays.firstIndex(of: day) { $0.weekdays.remove(at: index) }

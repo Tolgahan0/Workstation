@@ -681,6 +681,8 @@ enum L10n {
         "Kapatma saati": "Shutdown time",
         "Otomatik aç veya uyandır": "Start or wake automatically",
         "Açılış saati": "Startup time",
+        "SS:DD": "HH:MM",
+        "Saati 23:30 gibi, 24 saat biçiminde yaz.": "Enter a 24-hour time such as 23:30.",
         "En az bir gün seç.": "Select at least one day.",
         "Güç planı macOS’a uygulanıyor…": "Applying the power schedule to macOS…",
         "Güç planı macOS’a kaydedildi.": "Power schedule saved to macOS.",

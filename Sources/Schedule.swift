@@ -44,13 +44,24 @@ struct ScheduledPowerEvent: Codable, Equatable {
     var hour: Int
     var minute: Int
     var weekdays = ScheduleRule.orderedWeekdays
+    var timeText: String { String(format: "%02d:%02d", hour, minute) }
+
+    static func parseTime(_ input: String) -> (hour: Int, minute: Int)? {
+        let parts = input.trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 2, (1...2).contains(parts[0].utf8.count), parts[1].utf8.count == 2,
+              parts.allSatisfy({ $0.utf8.allSatisfy { (48...57).contains($0) } }),
+              let hour = Int(parts[0]), (0..<24).contains(hour),
+              let minute = Int(parts[1]), (0..<60).contains(minute) else { return nil }
+        return (hour, minute)
+    }
 
     func arguments(event: String) -> [String]? {
         guard enabled, (0..<24).contains(hour), (0..<60).contains(minute) else { return nil }
         let days = ScheduleRule.orderedWeekdays.filter { weekdays.contains($0) }
             .map(ScheduleEngine.pmsetLetter).joined()
         guard !days.isEmpty else { return nil }
-        return [event, days, String(format: "%02d:%02d:00", hour, minute)]
+        return [event, days, "\(timeText):00"]
     }
 }
 
