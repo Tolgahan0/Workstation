@@ -39,12 +39,40 @@ struct ScheduleRule: Codable, Identifiable, Equatable {
     }
 }
 
+struct ScheduledPowerEvent: Codable, Equatable {
+    var enabled = false
+    var hour: Int
+    var minute: Int
+    var weekdays = ScheduleRule.orderedWeekdays
+
+    func arguments(event: String) -> [String]? {
+        guard enabled, (0..<24).contains(hour), (0..<60).contains(minute) else { return nil }
+        let days = ScheduleRule.orderedWeekdays.filter { weekdays.contains($0) }
+            .map(ScheduleEngine.pmsetLetter).joined()
+        guard !days.isEmpty else { return nil }
+        return [event, days, String(format: "%02d:%02d:00", hour, minute)]
+    }
+}
+
 struct ScheduleSettings: Codable, Equatable {
     var rules: [ScheduleRule] = []
     /// `pmset repeat wakeorpoweron`: ilk (Uyku olmayan) kuraldan 2 dk önce Mac'i uyandır.
     var wakeEnabled = false
+    // İsteğe bağlı alan, eski zamanlama kayıtlarının doğrudan okunmasını sağlar.
+    var shutdown: ScheduledPowerEvent?
+    var startup: ScheduledPowerEvent?
+
+    var powerScheduleArguments: [String]? {
+        let explicitStartup = startup?.arguments(event: "wakeorpoweron")
+        let startupArguments = startup?.enabled == true
+            ? explicitStartup.map { ["repeat"] + $0 }
+            : (wakeEnabled ? ScheduleEngine.pmsetRepeatArgs(rules: rules) : nil)
+        guard let shutdownArguments = shutdown?.arguments(event: "shutdown") else { return startupArguments }
+        return (startupArguments ?? ["repeat"]) + shutdownArguments
+    }
 
     static let key = "scheduleSettings"
+    static let remoteAtStartupKey = "remoteAtStartup"
 
     static func load(_ d: UserDefaults = .standard) -> ScheduleSettings {
         guard let data = d.data(forKey: key), let s = try? JSONDecoder().decode(ScheduleSettings.self, from: data) else {

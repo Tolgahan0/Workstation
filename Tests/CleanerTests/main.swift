@@ -313,6 +313,34 @@ do {
     var ss = ScheduleSettings(); ss.rules = [desk, sleepRule]; ss.wakeEnabled = true; ss.save(ud)
     let back = ScheduleSettings.load(ud)
     check(back.rules.count == 2 && back.rules.allSatisfy { !$0.enabled } && back.wakeEnabled, "kapalı durum kalıcı")
+    check(back.shutdown == nil, "eski zamanlama ayarları kapanış eklenince korunur")
+
+    desk.enabled = true
+    ss.rules = [desk]
+    ss.shutdown = ScheduledPowerEvent(enabled: true, hour: 3, minute: 45, weekdays: [2, 4, 4, 8])
+    let wake = ["repeat", "wakeorpoweron", "MTWRF", "07:58:00"]
+    let shutdown = ["shutdown", "MW", "03:45:00"]
+    check(ss.powerScheduleArguments == wake + shutdown, "açılış ve kapanış tek pmset planında")
+    ss.save(ud)
+    check(ScheduleSettings.load(ud) == ss, "planlı kapanış ayarları kalıcı")
+    ss.wakeEnabled = false
+    check(ss.powerScheduleArguments == ["repeat"] + shutdown, "kapanış tek başına planlanabilir")
+    ss.wakeEnabled = true
+    ss.shutdown?.weekdays = []
+    check(ss.powerScheduleArguments == wake, "kapanış günleri silinince açılış korunur")
+    ss.shutdown?.enabled = false
+    ss.shutdown?.weekdays = [2, 4]
+    check(ss.powerScheduleArguments == wake, "kapanışı kapatmak açılışı iptal etmez")
+    ss.startup = ScheduledPowerEvent(enabled: true, hour: 8, minute: 15, weekdays: [7, 1])
+    let startup = ["repeat", "wakeorpoweron", "SU", "08:15:00"]
+    check(ss.powerScheduleArguments == startup, "açılış saati mod kuralından bağımsızdır")
+    ss.shutdown?.enabled = true
+    check(ss.powerScheduleArguments == startup + shutdown, "açılış ve kapanış farklı günlerde çalışabilir")
+    ss.startup?.enabled = false
+    check(ss.powerScheduleArguments == wake + shutdown, "açılış kapatılınca önceki mod kuralı tekrar kullanılır")
+    ss.startup?.enabled = true
+    ss.startup?.weekdays = []
+    check(ss.powerScheduleArguments == ["repeat"] + shutdown, "açılış günü seçilmediyse yalnızca kapanış yazılır")
 }
 
 // MARK: Güncelleme bildirimi, depo adı, test beslemesi

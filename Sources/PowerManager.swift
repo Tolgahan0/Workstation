@@ -47,9 +47,9 @@ final class PowerManager {
         }
     }
 
-    /// Zamanlanmış uyanma: `sudo pmset repeat wakeorpoweron <günler> <saat>` veya `repeat cancel` (args nil).
+    /// Tekrarlayan açılış ve kapanış planını birlikte yazar ya da iptal eder.
     @discardableResult
-    func setRepeatWake(_ args: [String]?) -> Bool {
+    func setRepeatingPowerSchedule(_ args: [String]?) -> Bool {
         pmsetSudo(args ?? ["repeat", "cancel"])
     }
 

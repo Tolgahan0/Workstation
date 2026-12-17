@@ -123,15 +123,6 @@ private struct AutoSwitchAfterRow: View {
 struct ScheduleCard: View {
     @ObservedObject var model: PanelModel
 
-    private var wakeBinding: Binding<Bool> {
-        let m: PanelModel = model
-        return Binding<Bool>(get: { m.schedule.wakeEnabled }, set: { v in
-            var s = m.schedule
-            s.wakeEnabled = v
-            m.onSchedule(s)
-        })
-    }
-
     private func addRule() {
         var s = model.schedule
         var r = ScheduleRule()
@@ -164,13 +155,116 @@ struct ScheduleCard: View {
                     .lineLimit(2).multilineTextAlignment(.trailing)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            ToggleRow(title: L("Mac uyuyorsa o saatten biraz önce uyandır"), isOn: wakeBinding,
-                      disabled: !rules.contains { $0.enabled && $0.mode != .sleep })
-            if model.schedule.wakeEnabled && !rules.contains(where: { $0.enabled && $0.mode != .sleep }) {
-                NoteText(text: L("Planlı uyanma için etkin bir Masaüstü ya da Remote kuralı gerekir."))
+        }
+        .cardStyle()
+    }
+}
+
+struct PowerScheduleCard: View {
+    @ObservedObject var model: PanelModel
+    @AppStorage(ScheduleSettings.remoteAtStartupKey) private var remoteAtStartup = false
+
+    private var wakeBinding: Binding<Bool> {
+        Binding(get: { model.schedule.wakeEnabled }, set: { enabled in
+            var settings = model.schedule
+            settings.wakeEnabled = enabled
+            model.onSchedule(settings)
+        })
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            CardTitleRow(icon: "power", title: L("Kapatma ve açılış planı"), subtitle: nil)
+            PowerScheduleEventRow(model: model, keyPath: \.shutdown, initial: .init(hour: 23, minute: 30),
+                                  title: L("Güvenli kapat"), timeLabel: L("Kapatma saati"))
+            if model.schedule.shutdown?.enabled == true {
+                NoteText(text: L("Mac seçilen saatte uyanık ve oturum açık olmalı. Kaydedilmemiş belgeler kapanışı engelleyebilir."))
+            }
+            Divider().opacity(0.2)
+            PowerScheduleEventRow(model: model, keyPath: \.startup, initial: .init(hour: 8, minute: 0),
+                                  title: L("Otomatik aç veya uyandır"), timeLabel: L("Açılış saati"))
+            if model.schedule.startup?.enabled != true {
+                ToggleRow(title: L("Mod kuralından önce uyandır veya aç"), isOn: wakeBinding,
+                          disabled: !model.schedule.wakeEnabled && ScheduleEngine.pmsetRepeatArgs(rules: model.schedule.rules) == nil)
+                if model.schedule.wakeEnabled && ScheduleEngine.pmsetRepeatArgs(rules: model.schedule.rules) == nil {
+                    NoteText(text: L("Planlı uyanma için etkin bir Masaüstü ya da Remote kuralı gerekir."))
+                }
+            }
+            Divider().opacity(0.2)
+            ToggleRow(title: L("Mac açıldıktan sonra Remote’a geç"), isOn: $remoteAtStartup)
+            if remoteAtStartup {
+                NoteText(text: L("İlk oturumda Workstation açılınca Remote’a geçilir. Sanal ekran hazır olduğunda fiziksel monitörler kapatılır."))
+            }
+            if model.powerSchedulePending {
+                NoteText(text: L("Güç planı macOS’a uygulanıyor…"))
+            } else if let error = model.powerScheduleError {
+                NoteText(text: error)
+                Button(L("Tekrar dene")) { model.onSchedule(model.schedule) }
+                    .controlSize(.small)
+            } else if model.schedule.powerScheduleArguments != nil {
+                NoteText(text: L("Güç planı macOS’a kaydedildi."))
             }
         }
         .cardStyle()
+    }
+}
+
+private struct PowerScheduleEventRow: View {
+    @ObservedObject var model: PanelModel
+    let keyPath: WritableKeyPath<ScheduleSettings, ScheduledPowerEvent?>
+    let initial: ScheduledPowerEvent
+    let title: String
+    let timeLabel: String
+
+    private var event: ScheduledPowerEvent { model.schedule[keyPath: keyPath] ?? initial }
+
+    private func update(_ change: (inout ScheduledPowerEvent) -> Void) {
+        var settings = model.schedule
+        var plan = event
+        change(&plan)
+        settings[keyPath: keyPath] = plan
+        model.onSchedule(settings)
+    }
+
+    private var enabled: Binding<Bool> {
+        Binding(get: { event.enabled }, set: { enabled in update { $0.enabled = enabled } })
+    }
+
+    private var time: Binding<Date> {
+        Binding(
+            get: { Calendar.current.date(bySettingHour: event.hour, minute: event.minute, second: 0, of: Date()) ?? Date() },
+            set: { date in
+                let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
+                guard let hour = parts.hour, let minute = parts.minute else { return }
+                update {
+                    $0.hour = hour
+                    $0.minute = minute
+                }
+            }
+        )
+    }
+
+    var body: some View {
+        ToggleRow(title: title, isOn: enabled)
+        if event.enabled {
+            HStack {
+                Text(timeLabel).font(.system(size: 11))
+                Spacer()
+                DatePicker(timeLabel, selection: time, displayedComponents: [.hourAndMinute])
+                    .labelsHidden()
+                    .datePickerStyle(.field)
+                    .frame(width: 70)
+            }
+            WeekdayStrip(weekdays: event.weekdays, enabled: true) { day in
+                update {
+                    if let index = $0.weekdays.firstIndex(of: day) { $0.weekdays.remove(at: index) }
+                    else { $0.weekdays.append(day) }
+                }
+            }
+            if event.weekdays.isEmpty {
+                NoteText(text: L("En az bir gün seç."))
+            }
+        }
     }
 }
 
@@ -243,7 +337,7 @@ private struct ScheduleRuleRow: View {
                 .foregroundColor(.secondary)
                 .help(L("Kuralı sil"))
             }
-            WeekdayStrip(rule: rule, toggle: { day in
+            WeekdayStrip(weekdays: rule.weekdays, enabled: on, toggle: { day in
                 update { r in
                     if let i = r.weekdays.firstIndex(of: day) { r.weekdays.remove(at: i) } else { r.weekdays.append(day) }
                 }
@@ -257,14 +351,15 @@ private struct ScheduleRuleRow: View {
 }
 
 private struct WeekdayStrip: View {
-    let rule: ScheduleRule
+    let weekdays: [Int]
+    let enabled: Bool
     let toggle: (Int) -> Void
 
     var body: some View {
         HStack(spacing: 4) {
             ForEach(ScheduleRule.orderedWeekdays, id: \.self) { (day: Int) in
-                WeekdayChip(title: ScheduleRule.shortName(day), on: rule.enabled && rule.weekdays.contains(day),
-                            selected: rule.weekdays.contains(day), action: { toggle(day) })
+                WeekdayChip(title: ScheduleRule.shortName(day), on: enabled && weekdays.contains(day),
+                            selected: weekdays.contains(day), action: { toggle(day) })
             }
         }
     }

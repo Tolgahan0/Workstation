@@ -97,19 +97,26 @@ extension AppDelegate {
         requestMode(rule.mode, source: L("zamanlama %@", rule.timeText))
     }
 
-    /// pmset repeat wakeorpoweron: yalnızca bu ayar açıkken yazılır; kapatılınca (yalnızca bizim
-    /// kurduğumuz) tekrar eden uyanma iptal edilir.
-    func applyScheduledWake() {
-        let settings = scheduleSettings
+    /// macOS tek bir tekrar eden açılış ve kapanış çifti tutar.
+    func applyPowerSchedule() {
+        let arguments = scheduleSettings.powerScheduleArguments
+        panelModel.powerSchedulePending = true
         let ownedKey = "pmsetRepeatOwned"
         let defaults = UserDefaults.standard
         let power = controller.power
-        DispatchQueue.global(qos: .utility).async {
-            if settings.wakeEnabled {
-                let args = ScheduleEngine.pmsetRepeatArgs(rules: settings.rules)
-                if power.setRepeatWake(args) { defaults.set(args != nil, forKey: ownedKey) }
-            } else if defaults.bool(forKey: ownedKey) {
-                if power.setRepeatWake(nil) { defaults.set(false, forKey: ownedKey) }
+        powerScheduleQueue.async { [weak self] in
+            let succeeded: Bool
+            if arguments != nil || defaults.bool(forKey: ownedKey) {
+                succeeded = power.setRepeatingPowerSchedule(arguments)
+                if succeeded { defaults.set(arguments != nil, forKey: ownedKey) }
+            } else {
+                succeeded = true
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.scheduleSettings.powerScheduleArguments == arguments else { return }
+                self.panelModel.powerSchedulePending = false
+                self.panelModel.powerScheduleError = succeeded ? nil
+                    : L("Güç zamanlaması güncellenemedi. Önceki plan hâlâ etkin olabilir.")
             }
         }
     }

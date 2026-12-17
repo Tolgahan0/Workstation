@@ -120,6 +120,8 @@ final class PanelModel: ObservableObject {
     // Ayarlar → zamanlanmış modlar
     @Published var schedule = ScheduleSettings.load()
     @Published var scheduleNext = ""
+    @Published var powerScheduleError: String?
+    @Published var powerSchedulePending = true
 
     // Masaüstü → profiller
     @Published var profiles: [WorkspaceProfile] = ProfileStore.load()
@@ -882,6 +884,7 @@ private struct SettingsCards: View {
             SectionTitle(text: L("OTOMASYON"))
             AutoSwitchCard(model: model)
             ScheduleCard(model: model)
+            PowerScheduleCard(model: model)
             AudioCard(model: model)
             LocalInputCard(model: model)
             NotificationsCard(model: model)

@@ -97,6 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     var updateTimer: Timer?
     let cleanerQueue = DispatchQueue(label: "com.tolgahanayaz.workstationmode.cleaner", qos: .utility)
     var scheduleSettings = ScheduleSettings.load()
+    let powerScheduleQueue = DispatchQueue(label: "com.tolgahanayaz.workstationmode.power-schedule", qos: .utility)
     var lastScheduleCheck = Date()
 
     private(set) var currentMode: WorkMode = .desktop
@@ -192,17 +193,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             for r in queued { self.dispatchRoute(r, source: L("açılış URL'si")) }
             self.lastScheduleCheck = Date()
             self.rescheduleModes(catchUp: false)
-            // Açılışta planlı uyanmayı kurallarla eşitle (tüm kurallar kapalıysa bizim kurduğumuz pmset repeat silinir).
-            if self.scheduleSettings.wakeEnabled || UserDefaults.standard.bool(forKey: "pmsetRepeatOwned") {
-                self.applyScheduledWake()
-            }
+            self.applyPowerSchedule()
+            let startInRemote = self.shouldStartInRemote()
             if let pending = self.pendingLaunch {
                 self.pendingLaunch = nil
                 self.requestMode(pending.0, source: L("açılış URL'si"), resolution: pending.1)
+            } else if startInRemote {
+                self.setMode(.remote, source: L("Mac açılış kuralı"))
             } else {
                 self.restoreModeAtLaunch()
             }
         }
+    }
+
+    /// Kural, aynı macOS oturumu içinde Workstation yeniden açılınca tekrar çalışmaz.
+    private func shouldStartInRemote() -> Bool {
+        let defaults = UserDefaults.standard
+        let lastBootKey = "lastWorkstationBootID"
+        var buffer = [UInt8](repeating: 0, count: 37) // UUID ve sonlandırıcı
+        var size = buffer.count
+        guard sysctlbyname("kern.bootsessionuuid", &buffer, &size, nil, 0) == 0 else {
+            Log.warn("Mac açılış kimliği okunamadı.")
+            return false
+        }
+        let bootID = String(decoding: buffer.prefix { $0 != 0 }, as: UTF8.self)
+        guard UUID(uuidString: bootID) != nil, defaults.string(forKey: lastBootKey) != bootID else { return false }
+        defaults.set(bootID, forKey: lastBootKey)
+        return defaults.bool(forKey: ScheduleSettings.remoteAtStartupKey)
     }
 
     /// Remote: yeniden uygulanır · Uyku: Masaüstü'ne dönülür · Masaüstü: monitör başına istenen durum uygulanır.
@@ -355,14 +372,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         m.onSchedule = { [weak self] settings in
             guard let self = self else { return }
-            let wakeChanged = settings.wakeEnabled != self.scheduleSettings.wakeEnabled
-                || (settings.wakeEnabled && ScheduleEngine.pmsetRepeatArgs(rules: settings.rules)
-                    != ScheduleEngine.pmsetRepeatArgs(rules: self.scheduleSettings.rules))
+            let powerScheduleChanged = settings.powerScheduleArguments != self.scheduleSettings.powerScheduleArguments
             self.panelModel.schedule = settings
             self.scheduleSettings = settings
             settings.save()
             self.rescheduleModes(catchUp: false)
-            if wakeChanged { self.applyScheduledWake() }
+            if powerScheduleChanged || self.panelModel.powerScheduleError != nil { self.applyPowerSchedule() }
         }
         m.onAutoSwitch = { [weak self] settings in
             guard let self = self else { return }

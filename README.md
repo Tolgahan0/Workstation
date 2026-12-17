@@ -113,6 +113,12 @@ stateDiagram-v2
 - Uyandırma kablolu ağda (Ethernet) en güveniliridir; Remote sekmesindeki **Uyandır ve bağlan** kartı bağlantı türünü ve gerçek MAC adresini gösterir.
 - Sanal ekran için [BetterDisplay](https://github.com/waydabber/BetterDisplay) kullanılır; yoksa uygulama ilk Remote'ta kendisi kurar. BetterDisplay'de bir kez **Settings › Integration › CLI** erişimini aç.
 
+### Kapatma ve açılış planı
+
+**Ayarlar › Otomasyon › Kapatma ve açılış planı** bölümünden Mac'in kapanacağı ve açılacağı günleri ve saatleri ayrı ayrı seçebilirsin. Açılış saati seçmezsen istersen mevcut mod kuralına göre uyandırabilirsin. macOS'un planlı kapanışı için Mac'in o saatte uyanık ve oturumun açık olması gerekir. Kaydedilmemiş belgeler kapanışı engelleyebilir.
+
+**Mac açıldıktan sonra Remote’a geç** seçeneği, ilk oturum açıldığında Workstation'ı Remote moduna alır. Fiziksel monitörler sanal ekran hazır olunca kapatılır. FileVault açıksa önce diskin kilidini açıp oturum açman gerekir. Workstation'ın otomatik başlaması için Giriş Öğeleri'nde kayıtlı olması gerekir.
+
 ## Tools
 
 ### Fan
@@ -241,7 +247,7 @@ Mac her açılışta fanları macOS'a verir. Workstation açılınca seçtiğin 
 ```bash
 osascript -e 'tell application "System Events" to delete login item "Workstation"'
 sudo /usr/local/libexec/wm-fanhelper reset     # fanları macOS'a bırak
-sudo pmset repeat cancel                        # yalnızca "Planlı uyanma"yı açtıysan
+sudo pmset repeat cancel                        # Workstation'ın güç planını kullandıysan
 pkill -x Workstation; rm -rf /Applications/Workstation.app
 sudo rm -f /etc/sudoers.d/workstation_toggle /usr/local/bin/workstation /usr/local/bin/workstation-connect \
            /usr/local/libexec/wm-fanhelper /usr/local/libexec/wm-fanhelper.version
@@ -264,7 +270,7 @@ Tests/run-tests.sh                 # çekirdek testleri (macOS ya da Linux)
 - **Yeni sürüm yayınlamak:** `VERSION`'ı artır, `scripts/version.sh sync` çalıştır, commit'le, sonra
 
   ```bash
-  git tag v1.9.21 && git push origin v1.9.21
+  git tag v1.9.22 && git push origin v1.9.22
   ```
 
   GitHub Actions ([`release.yml`](.github/workflows/release.yml)) testleri çalıştırır, evrensel derler ve sürüme `Workstation-<sürüm>.dmg`, `.zip`, `SHA256SUMS.txt` ve `latest.json` ekler. Sürüm adında `-` varsa (ör. `v1.9.0-beta.1`) beta olarak yayınlanır.
