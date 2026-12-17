@@ -368,13 +368,18 @@ do {
     ss.startup?.enabled = true
     ss.startup?.weekdays = []
     check(ss.powerScheduleArguments == ["repeat"] + shutdown, "açılış günü seçilmediyse yalnızca kapanış yazılır")
-    let midnight = ScheduledPowerEvent.parseTime("00:30")
+    let midnight = ScheduledPowerEvent.parseTime(hour: "00", minute: "30")
     check(midnight?.hour == 0 && midnight?.minute == 30, "gece yarısı saat olarak korunur")
-    let morning = ScheduledPowerEvent.parseTime(" 8:05 ")
+    let morning = ScheduledPowerEvent.parseTime(hour: "8", minute: "05")
     check(morning?.hour == 8 && morning?.minute == 5, "tek haneli saat ve baştaki dakika sıfırı")
-    for invalid in ["", "23", "23:", "23:3", "24:00", "23:60", "08:00:00", "-1:30"] {
-        check(ScheduledPowerEvent.parseTime(invalid) == nil, "eksik veya geçersiz saat kaydedilmez: \(invalid)")
+    for (hour, minute) in [("", "30"), ("23", ""), ("23", "60"), ("24", "00"), ("-1", "30"), ("08", "000")] {
+        check(ScheduledPowerEvent.parseTime(hour: hour, minute: minute) == nil,
+              "eksik veya geçersiz saat kaydedilmez: \(hour):\(minute)")
     }
+    let nextDay = ScheduledPowerEvent.shiftedTime(hour: 23, minute: 59, by: 1)
+    check(nextDay.hour == 0 && nextDay.minute == 0, "dakika artışı gece yarısını geçer")
+    let previousDay = ScheduledPowerEvent.shiftedTime(hour: 0, minute: 30, by: -60)
+    check(previousDay.hour == 23 && previousDay.minute == 30, "saat azaltılırken dakika korunur")
 }
 
 // MARK: Güncelleme bildirimi, depo adı, test beslemesi

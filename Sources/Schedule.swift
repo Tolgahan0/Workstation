@@ -46,14 +46,18 @@ struct ScheduledPowerEvent: Codable, Equatable {
     var weekdays = ScheduleRule.orderedWeekdays
     var timeText: String { String(format: "%02d:%02d", hour, minute) }
 
-    static func parseTime(_ input: String) -> (hour: Int, minute: Int)? {
-        let parts = input.trimmingCharacters(in: .whitespacesAndNewlines)
-            .split(separator: ":", omittingEmptySubsequences: false)
-        guard parts.count == 2, (1...2).contains(parts[0].utf8.count), parts[1].utf8.count == 2,
-              parts.allSatisfy({ $0.utf8.allSatisfy { (48...57).contains($0) } }),
-              let hour = Int(parts[0]), (0..<24).contains(hour),
-              let minute = Int(parts[1]), (0..<60).contains(minute) else { return nil }
+    static func parseTime(hour hourText: String, minute minuteText: String) -> (hour: Int, minute: Int)? {
+        guard [hourText, minuteText].allSatisfy({
+            (1...2).contains($0.utf8.count) && $0.utf8.allSatisfy { (48...57).contains($0) }
+        }), let hour = Int(hourText), (0..<24).contains(hour),
+            let minute = Int(minuteText), (0..<60).contains(minute) else { return nil }
         return (hour, minute)
+    }
+
+    static func shiftedTime(hour: Int, minute: Int, by offset: Int) -> (hour: Int, minute: Int) {
+        let minutesPerDay = 24 * 60
+        let minutes = (hour * 60 + minute + offset + minutesPerDay) % minutesPerDay
+        return (minutes / 60, minutes % 60)
     }
 
     func arguments(event: String) -> [String]? {

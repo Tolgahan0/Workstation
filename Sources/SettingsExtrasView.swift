@@ -164,6 +164,7 @@ struct PowerScheduleCard: View {
     @ObservedObject var model: PanelModel
     @AppStorage(ScheduleSettings.remoteAtStartupKey) private var remoteAtStartup = false
     @State private var expanded = false
+    @State private var editingTime: WritableKeyPath<ScheduleSettings, ScheduledPowerEvent?>?
 
     private var wakeBinding: Binding<Bool> {
         Binding(get: { model.schedule.wakeEnabled }, set: { enabled in
@@ -180,18 +181,19 @@ struct PowerScheduleCard: View {
             Label(L("Kapatma ve açılış planı"), systemImage: "power")
                 .font(.system(size: 12, weight: .medium))
         }
+        .onChange(of: expanded) { if !$0 { editingTime = nil } }
         .cardStyle()
     }
 
     private var controls: some View {
         VStack(alignment: .leading, spacing: 8) {
-            PowerScheduleEventRow(model: model, keyPath: \.shutdown, initial: .init(hour: 23, minute: 30),
+            PowerScheduleEventRow(model: model, editingTime: $editingTime, keyPath: \.shutdown, initial: .init(hour: 23, minute: 30),
                                   title: L("Güvenli kapat"), timeLabel: L("Kapatma saati"))
             if model.schedule.shutdown?.enabled == true {
                 NoteText(text: L("Mac seçilen saatte uyanık ve oturum açık olmalı. Kaydedilmemiş belgeler kapanışı engelleyebilir."))
             }
             Divider().opacity(0.2)
-            PowerScheduleEventRow(model: model, keyPath: \.startup, initial: .init(hour: 8, minute: 0),
+            PowerScheduleEventRow(model: model, editingTime: $editingTime, keyPath: \.startup, initial: .init(hour: 8, minute: 0),
                                   title: L("Otomatik aç veya uyandır"), timeLabel: L("Açılış saati"))
             if model.schedule.startup?.enabled != true {
                 ToggleRow(title: L("Mod kuralından önce uyandır veya aç"), isOn: wakeBinding,
@@ -221,7 +223,7 @@ struct PowerScheduleCard: View {
 
 private struct PowerScheduleEventRow: View {
     @ObservedObject var model: PanelModel
-    @State private var timeDraft: String?
+    @Binding var editingTime: WritableKeyPath<ScheduleSettings, ScheduledPowerEvent?>?
     let keyPath: WritableKeyPath<ScheduleSettings, ScheduledPowerEvent?>
     let initial: ScheduledPowerEvent
     let title: String
@@ -241,43 +243,39 @@ private struct PowerScheduleEventRow: View {
         Binding(get: { event.enabled }, set: { enabled in update { $0.enabled = enabled } })
     }
 
-    private var timeInput: Binding<String> {
-        Binding(get: { timeDraft ?? event.timeText }, set: { timeDraft = $0 })
-    }
-
-    private var parsedTime: (hour: Int, minute: Int)? {
-        timeDraft.flatMap(ScheduledPowerEvent.parseTime)
-    }
-
-    private func saveTime() {
-        guard let time = parsedTime else { return }
-        if time.hour != event.hour || time.minute != event.minute {
-            update {
-                $0.hour = time.hour
-                $0.minute = time.minute
-            }
-        }
-        timeDraft = nil
-    }
-
     var body: some View {
-        ToggleRow(title: title, isOn: enabled)
         HStack(spacing: 8) {
-            Text(timeLabel).font(.system(size: 11))
+            Text(title).font(.system(size: 11, weight: .medium))
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
-            TextField(timeLabel, text: timeInput, prompt: Text(L("SS:DD")))
-                .textFieldStyle(.roundedBorder)
-                .font(.system(size: 12, design: .monospaced))
-                .multilineTextAlignment(.center)
-                .frame(width: 64)
-                .onSubmit(saveTime)
-                .onExitCommand { timeDraft = nil }
-            Button(L("Kaydet"), action: saveTime)
-                .controlSize(.small)
-                .disabled(parsedTime == nil || timeDraft == event.timeText)
+            Button {
+                editingTime = editingTime == keyPath ? nil : keyPath
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "clock").font(.system(size: 10))
+                    Text(event.timeText).font(.system(size: 14, weight: .semibold, design: .monospaced))
+                    Image(systemName: editingTime == keyPath ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 8, weight: .semibold))
+                }
+                .padding(.horizontal, 8).padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 7).fill(editingTime == keyPath
+                    ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.07)))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(timeLabel)
+            .accessibilityValue(event.timeText)
+            .help(timeLabel)
+            Toggle(isOn: enabled) { Text(title) }
+                .labelsHidden().toggleStyle(.switch).controlSize(.mini).fixedSize()
         }
-        if let timeDraft, timeDraft != event.timeText, parsedTime == nil {
-            NoteText(text: L("Saati 23:30 gibi, 24 saat biçiminde yaz."))
+        if editingTime == keyPath {
+            PowerTimeEditor(hour: event.hour, minute: event.minute, cancel: { editingTime = nil }) { hour, minute in
+                update {
+                    $0.hour = hour
+                    $0.minute = minute
+                }
+                editingTime = nil
+            }
         }
         if event.enabled {
             WeekdayStrip(weekdays: event.weekdays, enabled: true) { day in
@@ -290,6 +288,88 @@ private struct PowerScheduleEventRow: View {
                 NoteText(text: L("En az bir gün seç."))
             }
         }
+    }
+}
+
+private struct PowerTimeEditor: View {
+    @State private var hourText: String
+    @State private var minuteText: String
+    let cancel: () -> Void
+    let save: (Int, Int) -> Void
+
+    init(hour: Int, minute: Int, cancel: @escaping () -> Void, save: @escaping (Int, Int) -> Void) {
+        _hourText = State(initialValue: String(format: "%02d", hour))
+        _minuteText = State(initialValue: String(format: "%02d", minute))
+        self.cancel = cancel
+        self.save = save
+    }
+
+    private var time: (hour: Int, minute: Int)? {
+        ScheduledPowerEvent.parseTime(hour: hourText, minute: minuteText)
+    }
+
+    private func adjust(by offset: Int) {
+        guard let time else { return }
+        let next = ScheduledPowerEvent.shiftedTime(hour: time.hour, minute: time.minute, by: offset)
+        hourText = String(format: "%02d", next.hour)
+        minuteText = String(format: "%02d", next.minute)
+    }
+
+    private func submit() {
+        guard let time else { return }
+        save(time.hour, time.minute)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                component(L("Saat"), input: $hourText, maximum: 23, step: 60)
+                component(L("Dakika"), input: $minuteText, maximum: 59, step: 1)
+            }
+            if time == nil {
+                NoteText(text: L("Saat 00–23, dakika 00–59 arasında olmalı."))
+            }
+            HStack {
+                Spacer()
+                Button(L("Vazgeç"), action: cancel)
+                Button(L("Kaydet"), action: submit)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(time == nil)
+            }
+            .controlSize(.small)
+        }
+        .padding(9)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.06)))
+        .onExitCommand(perform: cancel)
+    }
+
+    private func component(_ label: String, input: Binding<String>, maximum: Int, step: Int) -> some View {
+        VStack(spacing: 4) {
+            Text(label).font(.system(size: 10, weight: .medium)).foregroundColor(.secondary)
+            HStack(spacing: 3) {
+                direction("minus", label: L("%@ azalt", label), offset: -step)
+                TextField(label, text: input, prompt: Text("00"))
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 17, weight: .semibold, design: .monospaced))
+                    .multilineTextAlignment(.center)
+                    .frame(width: 42)
+                    .accessibilityHint("00–\(maximum)")
+                    .onSubmit(submit)
+                direction("plus", label: L("%@ artır", label), offset: step)
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func direction(_ icon: String, label: String, offset: Int) -> some View {
+        Button { adjust(by: offset) } label: {
+            Image(systemName: icon).font(.system(size: 10, weight: .semibold))
+                .frame(width: 17, height: 20)
+        }
+        .controlSize(.small)
+        .accessibilityLabel(label)
+        .help(label)
+        .disabled(time == nil)
     }
 }
 
